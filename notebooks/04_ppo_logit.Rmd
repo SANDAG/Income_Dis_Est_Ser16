@@ -18,6 +18,7 @@ library(srvyr) # used for logit regressions with complex survey designs
 library(svyVGAM) # used for PPO regressions with complex survey designs 
 library(forcats)
 library(ggplot2)
+library(jtools)
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
@@ -70,10 +71,11 @@ ACS_1year_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
 
+ 
 Weighted_IPUMS <-as_survey(ACS_1year_2024, id=CLUSTER,
                            weights=HHWT,
                            strata=STRATA,
-                           nest=TRUE)
+                           nest=TRUE) 
 
 # set our formula, this saves us from retyping it for all the individual logistic
 # regressions and lets us test alternative specifications
@@ -544,6 +546,9 @@ Note that the `echo = FALSE` parameter was added to the code chunk to prevent pr
 ## parallel variables.  We can flip this to parallel = FALSE and then specify 
 ## the non-parallel variables instead if there are many of them
 
+
+ 
+
 Weighted_IPUMS_19 <-as_survey(ACS_1year_2019, id=CLUSTER,
                            weights=HHWT,
                            strata=STRATA,
@@ -553,6 +558,8 @@ Weighted_IPUMS_24 <-as_survey(ACS_1year_2024, id=CLUSTER,
                            weights=HHWT,
                            strata=STRATA,
                            nest=TRUE)
+
+ 
 
 ppo_model_19 <- svy_vglm(
   formula = formula,

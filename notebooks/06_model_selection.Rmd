@@ -28,6 +28,13 @@ input_dis <- file.path(
   cfg$IPUMS$output_file_ACS_1year_IncDis
 )
 
+#filepath for alternative model
+
+input_alternative <- file.path(
+  cfg$paths$output_dir,
+  cfg$Alternative$output_file_alternative_1year
+)
+
 years <- c("2019", "2024")
 
 # File lists from config
@@ -136,6 +143,8 @@ for (yr in years) {
 ACS_1year_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
+
+joined_models_alt <-read.csv(file.path(input_alternative))
 
 
 ```
@@ -294,12 +303,12 @@ print("ppo chi-squared")
 print(results_ppo_2019)
 
 ```
-## Regression of predictions on observed 
+## Root mean squared errors calculation 
 ```{r}
 
 
 
-years  <- c(2019, 2024)
+years  <- c(2019,2024)
 models <- c("logit", "mlogit", "ppo", "bespoke")
 
 model_list <- list()
@@ -332,7 +341,7 @@ all_models_long <-pivot_longer(
 )
 
 # turns the observed distribution of HH data into a long data-frame
-obsered_long <- pivot_longer(
+observed_long <- pivot_longer(
   data = ACS_1year_dis,
   cols = Inc1:Inc14,
   names_to = "IncCat",
@@ -340,22 +349,139 @@ obsered_long <- pivot_longer(
 )
 
 # joins the observed data to the predicted
-joined_models <- all_models_long %>% right_join(obsered_long, by=c("IncCat", "YEAR"))
+joined_models <- all_models_long %>% right_join(observed_long, by=c("IncCat", "YEAR"))
 
 #restoring ordered factor nature to the ordered factor variable
 joined_models$IncCat <- ordered(joined_models$IncCat, levels = paste0("Inc", 1:14))
- 
- 
- #Root mean squared error calculation 
- joined_models_RMSE <- joined_models %>%
-   mutate(sq_error = (predicted_HH - observed_HH)^2) %>%
-   filter_out(model_year==YEAR) %>%
-   group_by(model) %>%
-   summarise(mean_sq_error= mean(sq_error)) %>%
-   mutate(RMSE = sqrt(mean_sq_error)) %>%
-   select(model, RMSE) %>%
-   rename(Model = model)
- 
- datasummary_df(joined_models_RMSE)
-```
 
+
+#create a function to compare models
+
+constant_distirbution <- joined_models%>%
+  select(-predicted_HH)
+
+constant_predict <- observed_long %>%
+  filter(YEAR==2019) %>%
+  rename(predicted_HH = observed_HH) %>%
+  select(-YEAR)
+  
+
+constant_dis <-constant_distirbution %>% right_join(constant_predict, by=c("IncCat"))
+
+ 
+
+inputs_models <- list(
+  baseline = joined_models,
+  alternative = joined_models_alt,
+  constant_dis = constant_dis
+)
+
+
+model_RMSE_gen <- function(inputs) {
+
+  purrr::imap_dfr(
+    inputs,
+    function(df, dataset_name) {
+
+      df %>%
+        filter(model_year != YEAR) %>%
+        mutate(
+          sq_error = (predicted_HH - observed_HH)^2
+        ) %>%
+        group_by(model) %>%
+        summarise(
+          mean_sq_error = mean(sq_error, na.rm = TRUE),
+          .groups = "drop"
+        ) %>%
+        mutate(
+          RMSE = sqrt(mean_sq_error),
+          dataset = dataset_name
+        ) %>%
+        select(
+          dataset,
+          model,
+          RMSE
+        )
+
+    }
+  ) %>%
+    rename(Model = model)
+}
+
+
+# Joined_models_OOS <- joined_models%>%
+#   filter_out(model_year==YEAR) %>%
+#   group_by(model, IncCat) %>%
+#   summarise(predicted_HH = mean(predicted_HH),
+#             observed_HH = mean(observed_HH))
+#  
+# 
+#  #Root mean squared error calculation 
+#  joined_models_RMSE <- joined_models %>%
+#    mutate(sq_error = (predicted_HH - observed_HH)^2) %>%
+#    filter_out(model_year==YEAR) %>%
+#    group_by(model) %>%
+#    summarise(mean_sq_error= mean(sq_error)) %>%
+#    mutate(RMSE = sqrt(mean_sq_error)) %>%
+#    select(model, RMSE) %>%
+#    rename(Model = model)
+ 
+ rmse_results <- model_RMSE_gen(inputs_models)
+ 
+ datasummary_df(rmse_results)
+```
+# bar graphs
+```{r}
+
+
+ggplot(joined_models_alt %>% filter(model == "logit"),
+       aes(x = IncCat)) +
+
+  geom_col(aes(y = predicted_HH),
+           fill = "steelblue",
+           alpha = 0.7) +
+
+  geom_line(aes(y = observed_HH,
+                group = 1),
+            color = "red",
+            linewidth = 1.2) +
+
+  geom_point(aes(y = observed_HH),
+             color = "red",
+             size = 3) +
+
+  labs(
+    x = "Income Category",
+    y = "Households",
+    title = "Predicted vs Observed Households (Logit)"
+  ) +
+
+  theme_minimal()
+
+
+ggplot(joined_models_alt,
+       aes(x = IncCat)) +
+
+  geom_col(aes(y = predicted_HH,
+               fill = model),
+           position = position_dodge(width = 0.9)) +
+
+  geom_line(aes(y = observed_HH,
+                group = 1),
+            color = "black",
+            linewidth = 1.2) +
+
+  geom_point(aes(y = observed_HH),
+             color = "black",
+             size = 2.5) +
+
+  labs(
+    x = "Income Category",
+    y = "Households",
+    title = "Observed vs Predicted Households by Model"
+  ) +
+
+  theme_minimal()
+
+```
+ 

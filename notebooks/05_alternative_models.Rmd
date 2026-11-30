@@ -53,7 +53,7 @@ for (yr in years) {
 
 }
 
-x_vector <- ("HHSize + ChildPresent + SeniorPresent + AGE + LF + SEX+HHSize*ChildPresent") 
+x_vector <- ("placebo") 
 
 
 formula <- as.formula(
@@ -116,7 +116,9 @@ brant_test_year <- function(yr, formula) {
     id = CLUSTER,
     weights = HHWT,
     strata = STRATA,
-    nest = TRUE
+    nest = TRUE,
+    center = TRUE, 
+    scale = FALSE
   )
 
   #==================================================
@@ -513,10 +515,12 @@ for (yr in names(brant_plots)) {
 
 ```{r}
 
-# modify this lookup table for the PPO models after running the brant tests
+# modify this lookup table for the PPO models. After running the brant tests
+# put the varriables that should not be parellel in here.  The initial 1 is for
+# the intercepts which should differ across the model. 
 ppo_specs <- list(
-  "2019" = FALSE ~ 1+HHSize + ChildPresent + SeniorPresent + AGE + LF + HHSize*ChildPresent,
-  "2024" = FALSE ~ 1+SEX
+  "2019" = FALSE ~ 1+placebo,
+  "2024" = FALSE ~ 1+placebo
 )
 
 
@@ -531,15 +535,16 @@ fit_models_year <- function(
   ACS_data <- get(paste0("ACS_", yr, "_1Y"))
 
   # select the row corresponding to the year
-  means_data <- ACS_means %>%
-    filter(YEAR == yr)
+
 
   Weighted_IPUMS <- as_survey(
     ACS_data,
     id = CLUSTER,
     weights = HHWT,
     strata = STRATA,
-    nest = TRUE
+    nest = TRUE,
+    center = TRUE, 
+    scale = FALSE
   )
 
   y_vector <- names(
@@ -570,13 +575,16 @@ fit_models_year <- function(
   logit_pred_matrix <- sapply(
     logit_models,
     predict,
-    newdata = means_data,
+    newdata = ACS_means,
     type = "response"
   )
 
-  logit_predictions <- as.data.frame(logit_pred_matrix) %>%
-    mutate(YEAR = yr) %>%
-    relocate(YEAR)
+logit_predictions <- as.data.frame(logit_pred_matrix) %>%
+  mutate(
+    YEAR = ACS_means$YEAR,
+    model_year = yr
+  ) %>%
+  relocate(YEAR, model_year)
 
   # ==================================================
   # Multinomial Logit
@@ -590,7 +598,7 @@ fit_models_year <- function(
 
   mlogit_predictions <- predict(
     mlogit_model,
-    newdata = means_data,
+    newdata = ACS_means,
     type = "response"
   )
 
@@ -605,11 +613,14 @@ fit_models_year <- function(
     drop = FALSE
   ]
 
-  mlogit_predictions <- as.data.frame(
-    mlogit_predictions
+mlogit_predictions <- as.data.frame(
+  mlogit_predictions
+) %>%
+  mutate(
+    YEAR = ACS_means$YEAR,
+    model_year = yr
   ) %>%
-    mutate(YEAR = yr) %>%
-    relocate(YEAR)
+  relocate(YEAR, model_year)
 
   # ==================================================
   # Bespoke Model
@@ -652,15 +663,18 @@ fit_models_year <- function(
   bespoke_pred_matrix <- sapply(
     bespoke_models,
     predict,
-    newdata = means_data,
+    newdata =ACS_means,
     type = "response"
   )
 
-  bespoke_predictions <- as.data.frame(
-    bespoke_pred_matrix
+bespoke_predictions <- as.data.frame(
+  bespoke_pred_matrix
+) %>%
+  mutate(
+    YEAR = ACS_means$YEAR,
+    model_year = yr
   ) %>%
-    mutate(YEAR = yr) %>%
-    relocate(YEAR)
+  relocate(YEAR, model_year)
   
   # ==================================================
   # PPO Model
@@ -685,7 +699,7 @@ fit_models_year <- function(
 
     ppo_predictions <- predict(
       ppo_model,
-      newdata = means_data,
+      newdata = ACS_means,
       type = "response"
     )
 
@@ -700,11 +714,14 @@ fit_models_year <- function(
       drop = FALSE
     ]
 
-    ppo_predictions <- as.data.frame(
-      ppo_predictions
-    ) %>%
-      mutate(YEAR = yr) %>%
-      relocate(YEAR)
+ppo_predictions <- as.data.frame(
+  ppo_predictions
+) %>%
+  mutate(
+    YEAR = ACS_means$YEAR,
+    model_year = yr
+  ) %>%
+  relocate(YEAR, model_year)
 
     ppo_note <- NULL
 
@@ -754,6 +771,135 @@ model_results <- setNames(
   ),
   years
 )
+
+
+```
+
+#Export predictions as csv 
+
+```{r}
+
+#isolate predictions
+#combine them into one prediction file
+#export
+
+
+
+
+build_model_comparison_data <- function(
+    model_results,
+    observed_data,
+    ACS_means,
+    years = names(model_results),
+    models
+) {
+
+  income_cols <- names(observed_data)[
+    grepl("^Inc\\d+$", names(observed_data))
+  ]
+
+  # --------------------------------------------------
+  # Stack all model predictions
+  # --------------------------------------------------
+
+  all_models <- tidyr::expand_grid(
+    model_year = years,
+    model = models
+  ) %>%
+    purrr::pmap_dfr(
+      function(model_year, model) {
+
+        model_results[[as.character(model_year)]][[
+          paste0(model, "_predictions")
+        ]] %>%
+          mutate(model = model)
+
+      }
+    )
+
+  # --------------------------------------------------
+  # Convert prediction shares to long
+  # --------------------------------------------------
+
+  all_models_long <- all_models %>%
+    pivot_longer(
+      cols = all_of(income_cols),
+      names_to = "IncCat",
+      values_to = "predicted_share"
+    )
+
+  # --------------------------------------------------
+  # Join total HH by year and create predicted counts
+  # --------------------------------------------------
+
+  all_models_long <- all_models_long %>%
+    left_join(
+      ACS_means %>%
+        select(YEAR, NHH),
+      by = "YEAR"
+    ) %>%
+    mutate(
+      predicted_HH = predicted_share * NHH
+    )
+
+  # --------------------------------------------------
+  # Observed HH counts to long
+  # --------------------------------------------------
+
+  observed_long <- observed_data %>%
+    pivot_longer(
+      cols = all_of(income_cols),
+      names_to = "IncCat",
+      values_to = "observed_HH"
+    )
+
+  # --------------------------------------------------
+  # Join observed counts
+  # --------------------------------------------------
+
+  joined_models <- all_models_long %>%
+    right_join(
+      observed_long,
+      by = c("YEAR", "IncCat")
+    ) %>%
+    mutate(
+      IncCat = ordered(
+        IncCat,
+        levels = income_cols
+      )
+    )
+
+  joined_models
+}
+
+joined_models <- build_model_comparison_data(
+  model_results = model_results,
+  observed_data = ACS_1year_dis,
+  ACS_means = ACS_means,
+  years = c(2019, 2024),
+  models = c("logit", "mlogit", "ppo", "bespoke")
+)
+
+
+```
+
+#export as csv
+
+```{r}
+  # create filepath for predicted HH
+  output_predictions <- file.path(
+    cfg$paths$output_dir,
+    cfg$Alternative$output_file_alternative_1year
+  )
+
+ 
+ # write csv for predicted HH models
+  write.csv(
+    joined_models,
+    output_predictions,
+    row.names = FALSE
+  )
+
 
 
 ```
