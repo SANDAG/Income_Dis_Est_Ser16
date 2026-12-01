@@ -14,6 +14,7 @@ library(broom)
 library(purrr)
 library(srvyr) # used for logit regressions with complex survey designs
 library(svyVGAM) # used for PPO regressions with complex survey designs 
+library(ggplot2)
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
@@ -53,7 +54,7 @@ for (yr in years) {
 
 }
 
-x_vector <- ("placebo") 
+x_vector <- ("HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent") 
 
 
 formula <- as.formula(
@@ -519,8 +520,8 @@ for (yr in names(brant_plots)) {
 # put the varriables that should not be parellel in here.  The initial 1 is for
 # the intercepts which should differ across the model. 
 ppo_specs <- list(
-  "2019" = FALSE ~ 1+placebo,
-  "2024" = FALSE ~ 1+placebo
+  "2019" = FALSE ~ 1+LF+ChildPresent+SeniorPresent+HHSize,
+  "2024" = FALSE ~ 1+LF+ChildPresent+SeniorPresent+HHSize
 )
 
 
@@ -900,7 +901,8 @@ joined_models <- build_model_comparison_data(
     row.names = FALSE
   )
 
-
+ #clean up the memory
+rm(list = ls())
 
 ```
 
