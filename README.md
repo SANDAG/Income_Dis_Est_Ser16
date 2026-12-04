@@ -29,7 +29,7 @@ Income_Dis_Est_Ser16/
 │   ├── 02_full_model.Rmd      # Planned Produces forecasts based on the full model (all variables for all brackets) ideally export results to an excel file automatically. 
 │   ├── 03_bespoke_model.Rmd  # Planned uses the results from the full model and reruns each logit with only statistically significant variables, confirms by comparing F test and R squared
 │   ├── 04_ppo_logit.Rmd     # Planned produces a partial parallel ordered logit. Uses a modified Wald test to determine which variables should use parallel trends. 
-│   ├── 05_reproduction.Rmd  # Planned reproduces the series 15 estimates and compares the predicted 2024 distribution to the observed means from IPUMS
+│   ├── 05_alternative_models.Rmd  # Reruns baseline and optional alternative models for eventual model selection. 
 |   ├── 06_model_selection.Rmd # Planned, uses retroactive data to test which model has best predictive power
 │   └── 06_final_dataset.Rmd   # Planned outputs final predicitons for Estimates and Forecasts
 ├── R/
