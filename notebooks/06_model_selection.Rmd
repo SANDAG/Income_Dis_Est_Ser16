@@ -59,7 +59,7 @@ file_pred_mean_base <- file.path(
 ```
 
 
-## Load the model bundles
+## Load the data
 
 ```{r}
 

@@ -1,12 +1,16 @@
+
 ---
 title: "04_ppo_logit"
-output: html_document
 date: "2026-11-19"
+output: html_document
 ---
+
+
+
 
 
 ```{r setup}
-knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(echo = FALSE)
 
 
 library("dplyr") # data cleaning and handling
@@ -19,10 +23,23 @@ library(svyVGAM) # used for PPO regressions with complex survey designs
 library(forcats)
 library(ggplot2)
 library(jtools)
+library(kableExtra)
+library(knitr)
+
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
 cfg <- load_config()
+
+rmarkdown::render(
+  "04_ppo_logit.Rmd",
+  output_file = file.path(
+    cfg$paths$output_PDF_dir,
+    cfg$Reports$ppo_report
+  )
+)
+
+
 
 # Construct input file path
 input_2024 <- file.path(
@@ -89,6 +106,109 @@ formula <- as.formula(
  
 
 ``` 
+
+## Cross tabulation of variables 
+```{r results='asis', echo=FALS}
+
+
+
+generate_documentation_tables <- function(
+    design,
+    formula,
+    outcome = "IncCat") {
+
+  predictors <- attr(terms(formula), "term.labels")
+
+  for (var in predictors) {
+
+    cat("\n\n# ", var, "\n\n")
+
+    ####################################################
+    # Unweighted
+    ####################################################
+
+    unwt <- table(
+      design$variables[[outcome]],
+      design$variables[[var]]
+    )
+
+    unwt_df <- as.data.frame.matrix(unwt) |>
+      tibble::rownames_to_column(outcome)
+
+    cat("\n### Unweighted Household Counts\n\n")
+
+    print(
+      kable(
+        unwt_df,
+        format = "html",
+        digits = 0,
+        caption = paste("Income Category by", var)
+      ) |>
+        kable_styling(
+          bootstrap_options = c(
+            "striped",
+            "hover",
+            "condensed"
+          ),
+          full_width = FALSE
+        )
+    )
+
+    ####################################################
+    # Weighted
+    ####################################################
+
+    wt <- svytable(
+      as.formula(
+        paste0("~", outcome, " + ", var)
+      ),
+      design
+    )
+
+    wt_df <- as.data.frame.matrix(wt) |>
+      tibble::rownames_to_column(outcome)
+
+    wt_df[-1] <- lapply(
+      wt_df[-1],
+      round,
+      0
+    )
+
+    cat("\n### Weighted Household Estimates\n\n")
+
+    print(
+      kable(
+        wt_df,
+        format = "html",
+        digits = 0,
+        caption = paste("Weighted Income Category by", var)
+      ) |>
+        kable_styling(
+          bootstrap_options = c(
+            "striped",
+            "hover",
+            "condensed"
+          ),
+          full_width = FALSE
+        )
+    )
+
+    cat("<br><br>")
+  }
+}
+
+
+
+generate_documentation_tables(
+  design = Weighted_IPUMS,
+  formula = formula
+)
+
+
+```
+
+
+
 ## Test which variables do or do not meet parallel lines assumption 
 ```{r}
 
@@ -295,7 +415,7 @@ print(results, row.names = FALSE)
 
 # clear these away to rerun the Brant test later.  We could rename them below if
 # we want to have both Brant tests for some reason 
- rm(K, P, fits, infs, combined_V, conditional_V, coefs, D, B, VarB, VarBinv, deltahat, VarDelta, brantTest)
+ rm(K, P, fits, infs, combined_V, conditional_V, coefs, D, B, VarB, VarBinv, deltahat, VarDelta)
 
 
 ```
@@ -531,7 +651,7 @@ results$p_value <- round(results$p_value, 4)
 print(results, row.names = FALSE)
 
 # Clean up data
- rm(K, P, fits, infs, combined_V, conditional_V, coefs, D, B, VarB, VarBinv, deltahat, VarDelta, brantTest)
+ rm(K, P, fits, infs, combined_V, conditional_V, coefs, D, B, VarB, VarBinv, deltahat, VarDelta)
 
 
 ```
@@ -637,34 +757,34 @@ ppo_files <- list(
 )
 
 # uses pred_matricies but any would work
-for (yr in years) {
-  
-  print(yr)
-  
-  print(cfg$paths$output_dir)
-  
-  
-  # create filepath for bespoke models
-  output_ppo <- file.path(
-    cfg$paths$output_dir,
-    ppo_files[[yr]]
-  )
-
- 
- # write csv for bespoke models
-  write.csv(
-    pred_matrices[[yr]],
-    output_ppo,
-    row.names = FALSE
-  )
-
-
- 
-}
+# for (yr in years) {
+#   
+#   print(yr)
+#   
+#   print(cfg$paths$output_dir)
+#   
+#   
+#   # create filepath for bespoke models
+#   output_ppo <- file.path(
+#     cfg$paths$output_dir,
+#     ppo_files[[yr]]
+#   )
+# 
+#  
+#  # write csv for bespoke models
+#   write.csv(
+#     pred_matrices[[yr]],
+#     output_ppo,
+#     row.names = FALSE
+#   )
+# 
+# 
+#  
+# }
 
   
  #clean up the memory
-rm(list = ls())
+#rm(list = ls())
 
 
 ```
