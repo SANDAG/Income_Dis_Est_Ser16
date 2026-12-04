@@ -154,34 +154,30 @@ Remaining:
 - [ ] Export the predicted probabilities in an excel format.  
 - [ ] Document variable definitions, temporal coverage, and known limitations.
 
-### Phase 5 Reproduction 
+### Phase 5 Alternative models
 
-**Status: Old files exist but need to be recreated in github repository. Lowest-priority new development task.**
+**Status: Complete **
 
 Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
 
-Planned notebook: `notebooks/05_reproduction.Rmd`
+Planned notebook: `notebooks/05_alternative_models.Rmd`
 
-Expected output: `reproduced_s15_model.xlsx` May also produce a an intermediate file saving the R models for future prediction 
+Expected output: `pred_hh_alt_models_1year.rds` `pred_hh_base_models_1year.rds` `pred_means_alt_models_1year.rds` `pred_means_base_models_1year.rds`  
        
-Remaining:
-- [ ] Load IPUMS csv data.
-- [ ] Review the pervious series prediction generation files.
-- [ ] Filter to San Diego County, and year = 2022 (confirm correct base year).
-- [ ] create complex survey design.
-- [ ] Reproduce the previous estimates while standardizing names and output formats for easy comparison to current models.
-- [ ] Input predicted values for independent variables from series 15 and output predicted percentages.
-- [ ] Input observed means for coefficients from the 2024 ACS data and output predictions using series 15 coefficients.
-- [ ] Calculate counts from the 2024 ACS of each income catagory directly.
-- [ ] Compare the count of households in each income category between the three distributions vis a Ridgeline Plot.
-- [ ] Make three pairwise comparisons between the distributions using a chi-squared goodness of fit test.
-- [ ] Repeat the steps above via a full model and PPO model.
-- [ ] Compare the goodness of fit for all models and use that to inform final model selection.
-- [ ] Document variable definitions and known limitations.
+Completed:
+- [X] Load IPUMS csv data, means data, and observed distribution data.
+- [X] Set up parameters to allow for easy specification of baseline and alternative models.
+- [X] Create a function that runs all models using the complex survey design and saves the results in a large list object.
+- [X] Create a function that produced out of sample predicted probabilities of income categories for individual households.
+- [X] Create a function that produces out of sample predicted probabilities of income categories for the mean household.
+- [X] Export the predicted mean and individual level probabilities as Rds files for model selection in workbook 06. 
+
+Remaining
+- [] Export the run baseline and alternative formula tied to the predictions for later documentation in workbook 06.
 
 ### Phase 6 - Model Comparisons and Selection of Final Model 
 
-**Status: Not started, Fifth Highest-priority new development task.**
+**Status: Completed - some work needs to be done to fully parameterize the code and on hardcoding documentation **
 
 Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
 
@@ -189,18 +185,17 @@ Planned notebook: `notebooks/06_model_selection.Rmd`
 
 Expected output: `model_comparison.pdf`  
 Completed:
-- [X] Load predictions from the other models (logit, mlogit, bespoke, PPO) for each year.
-- [X] Load the mean values and the observed HH by income bucket.  
-- [X] Turn the predicted probabilities into HH counts. 
-- [X] Input observed means for coefficients from the ACS data for 2019, 2022, and 2024 and output predictions for each of those models.
+- [X] Load predictions from workbook 05 for the four models (logit, mlogit, bespoke, PPO) for each year, and the alternative specification if any.
+- [X] Create a function to calculate the Ranked Probability Score (RPS) for each of the models based on individual household out of sample predictions. 
+- [X] Create a function to calculate the Root Mean Squared Error (RMSE) for each of the models based on individual household out of sample predictions.
+- [X] Create a function to calculate the RMSE for each of the models based on the mean predictions.
+- [X] Include naive model where predicted numbers of households are the first year's distribution.
+- [X] Create bar-graph for visual inspection of the model distirbtuions.
+- [X] Create a Chi Squared test as an additional goodness of fit test.
+- [X] Compare the goodness of fit for all models and use that to inform final model selection.
 
 Remaining:
 
-- [ ] Input the estimated coefficient values from the Series 15 predictions for 2024 into each model, calculating the predicted distributions.
-- [ ] Calculate counts from the 2024 ACS of each income catagory directly.
-- [ ] Compare the count of households in each income category between the three model predicted distributions, the ACS observed means, and the ACS observed counts, vis a Ridgeline Plot.
-- [ ] Make three pairwise comparisons between the distributions using a chi-squared goodness of fit test for each model.
-- [ ] Compare the goodness of fit for all models and use that to inform final model selection.
 - [ ] Document results in a short 1–2-page report as a PDF, outlining the choice of preferred model.
 - [ ] Document variable definitions and known limitations.
 
@@ -213,17 +208,22 @@ Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
 Planned notebook: `notebooks/05_reproduction.Rmd`
 
 Expected output: `s16_model.xlsx` (unclear about Estimates and Forecasts prefered output file type)
-       
-Remaining:
-- [ ] Load IPUMS csv data.
-- [ ] Filter to San Diego County, and year = 2024.
-- [ ] create complex survey design.
-- [ ] Reproduce clean code for the selected prediction model run on the 2024 data.
-- [ ] Input matrix of predictions for relevant variables for all years covered by Series 16.
-- [ ] Output the predicted count of households in each of the 14 income catagories
-- [ ] Aggregate the count of households into the 5 income categories for Estimates and Forecasts 
-- [ ] Document variable definitions and known limitations.
 
+Completed:
+
+Remaining:
+- [] Load IPUMS csv data.
+- [] Parameterize model selection at the top of the document.
+- [] Create a function that calculates the preferred model predicted probabilities, takes in the REMI coefficents, predicted mean data, and IPUMS data.
+- [] Have the function apply REMI income growth to the underlying IPUMS data, update the complex survey device,  and then recalculate income catagories.
+- [] Have the function recalculate the coefficients for each predicted year.
+- [] Drop the new IPUMS data to save working memory.
+- [] Append all predictions into a single dataframe.
+- [] Utilize the fitdistrplus package to find the best fit distribution (Gamma, Lognormal, Weibull).
+- [] Once the distribution is selected, for each year, calculate the relevant parameters (scale, scope, etc) for each of the predicted years.
+- [] Create a new dataframe that is a reformat of the previous dataframe in line with the E&F preferred format, then export it as a CSV. 
+
+ 
 ## 4. Standard Workflow for Each Processing Stage
 
 Each new notebook should follow the same organization:
