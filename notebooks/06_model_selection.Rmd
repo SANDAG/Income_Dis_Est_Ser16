@@ -2,7 +2,11 @@
 title: "06_model_selection"
 output: html_document
 date: "2026-11-19"
+params:
+  years: ["2019", "2022", "2024"]
+  models: ["logit", "mlogit", "ppo", "bespoke"]
 ---
+
 
 
 
@@ -55,7 +59,6 @@ file_pred_mean_base <- file.path(
 ```
 
 
-
 ## Load the model bundles
 
 ```{r}
@@ -72,9 +75,6 @@ mean_alt_pred <-readRDS(file_pred_mean_alt)
 ACS_1year_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
-
- 
-
 
 ```
 
@@ -126,8 +126,8 @@ household_rps_table <- function(pred_df) {
     arrange(Mean_RPS)
 }
 
-base_hh_rps <- household_rps_table(base_pred)
-alt_hh_rps  <- household_rps_table(alt_pred)
+base_hh_rps <- household_rps_table(hh_base_pred)
+alt_hh_rps  <- household_rps_table(hh_alt_pred)
 
 base_hh_rps
 
@@ -179,87 +179,115 @@ distribution_metrics <- function(pred_df) {
 
 
 
-base_dist_metrics <- distribution_metrics(base_pred)
-alt_dist_metrics  <- distribution_metrics(alt_pred)
+base_dist_metrics <- distribution_metrics(hh_base_pred)
+alt_dist_metrics  <- distribution_metrics(hh_alt_pred)
 
 base_dist_metrics
 alt_dist_metrics
 
 ```
 
+
 ## Calculate the RMSE of the mean predictions 
 ```{r}
 
 
 
-years  <- c(2019,2024)
-models <- c("logit", "mlogit", "ppo", "bespoke")
-
 model_list <- list()
 
-## double loop across all models and all year
-for (yr in years) {
-  for (mdl in models) {
-    
-# creates a model x year list contain all input files all in wide format
-# also adds a model year and a model name column to each data frame
-    
-    model_list[[paste0(mdl, "_", yr)]] <-
-      get(paste0("predict_", mdl, "_HH", yr)) %>%
-      mutate(
-        model = mdl,
-        model_year = yr
+prepare_mean_predictions <- function(
+    mean_predictions,
+    observed_distribution
+) {
+
+  # Convert predicted probabilities to long format
+  mean_predictions_long <- mean_predictions %>%
+    pivot_longer(
+      cols = starts_with("Inc"),
+      names_to = "IncCat",
+      values_to = "Probability"
+    ) %>%
+    mutate(
+      IncCat = ordered(
+        IncCat,
+        levels = paste0("Inc", 1:14)
       )
-  }
+    )
+
+  # Convert observed household distribution to long format
+  observed_long <- observed_distribution %>%
+    pivot_longer(
+      cols = Inc1:Inc14,
+      names_to = "IncCat",
+      values_to = "observed_HH"
+    ) %>%
+    group_by(YEAR) %>%
+    mutate(
+      Percent = observed_HH / sum(observed_HH),
+      Total_HH = sum(observed_HH)
+    ) %>%
+    ungroup()
+
+  # Join observed and predicted distributions
+  joined_models <- mean_predictions_long %>%
+    right_join(
+      observed_long,
+      by = c("YEAR", "IncCat")
+    ) %>%
+    mutate(
+      predicted_HH = Probability * Total_HH,
+      IncCat = ordered(
+        IncCat,
+        levels = paste0("Inc", 1:14)
+      )
+    )
+
+  return(joined_models)
 }
 
-# binds all the wide data frames together
-all_models <- bind_rows(model_list)
-
-#pivots them into a long data frame for regressions 
-all_models_long <-pivot_longer(
-  data = all_models,
-  cols = Inc1:Inc14,
-  names_to = "IncCat",
-  values_to = "predicted_HH"
+mean_base_joined <- prepare_mean_predictions(
+  mean_predictions = mean_base_pred,
+  observed_distribution = ACS_1year_dis
 )
 
-# turns the observed distribution of HH data into a long data-frame
-observed_long <- pivot_longer(
-  data = ACS_1year_dis,
-  cols = Inc1:Inc14,
-  names_to = "IncCat",
-  values_to = "observed_HH"
+mean_alt_joined <- prepare_mean_predictions(
+  mean_predictions = mean_alt_pred,
+  observed_distribution = ACS_1year_dis
 )
 
-# joins the observed data to the predicted
-joined_models <- all_models_long %>% right_join(observed_long, by=c("IncCat", "YEAR"))
-
-#restoring ordered factor nature to the ordered factor variable
-joined_models$IncCat <- ordered(joined_models$IncCat, levels = paste0("Inc", 1:14))
 
 
-#create a function to compare models
+constant_distirbution <- mean_base_joined%>%
+  select(YEAR, model_year, model, IncCat, observed_HH)
 
-constant_distirbution <- joined_models%>%
-  select(-predicted_HH)
 
-constant_predict <- observed_long %>%
-  filter(YEAR==2019) %>%
-  rename(predicted_HH = observed_HH) %>%
-  select(-YEAR)
+constant_predict <- ACS_1year_dis %>%
+   filter(YEAR==2019) %>%
+  select(-YEAR) %>%
+    pivot_longer(
+      cols = Inc1:Inc14,
+      names_to = "IncCat",
+      values_to = "predicted_HH"
+    ) 
+ 
   
 
-constant_dis <-constant_distirbution %>% right_join(constant_predict, by=c("IncCat"))
+constant_dis <-constant_distirbution %>% 
+  right_join(constant_predict, by=c("IncCat")) %>%
+  group_by(IncCat, model_year, YEAR) %>%
+  mutate(observed_HH = mean(observed_HH),
+         predicted_HH = mean(predicted_HH),
+         model = "constant distribution"
+  )
 
  
 
 inputs_models <- list(
-  baseline = joined_models,
-  alternative = joined_models_alt,
+  baseline = mean_base_joined,
+  alternative = mean_alt_joined,
   constant_dis = constant_dis
 )
-
+#create a function to compare models
 
 model_RMSE_gen <- function(inputs) {
 
@@ -293,27 +321,12 @@ model_RMSE_gen <- function(inputs) {
 }
 
 
-# Joined_models_OOS <- joined_models%>%
-#   filter_out(model_year==YEAR) %>%
-#   group_by(model, IncCat) %>%
-#   summarise(predicted_HH = mean(predicted_HH),
-#             observed_HH = mean(observed_HH))
-#  
-# 
-#  #Root mean squared error calculation 
-#  joined_models_RMSE <- joined_models %>%
-#    mutate(sq_error = (predicted_HH - observed_HH)^2) %>%
-#    filter_out(model_year==YEAR) %>%
-#    group_by(model) %>%
-#    summarise(mean_sq_error= mean(sq_error)) %>%
-#    mutate(RMSE = sqrt(mean_sq_error)) %>%
-#    select(model, RMSE) %>%
-#    rename(Model = model)
  
  rmse_results <- model_RMSE_gen(inputs_models)
  
  datasummary_df(rmse_results)
 ```
+
 # bar graphs
 ```{r}
 
