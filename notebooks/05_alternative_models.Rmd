@@ -2,7 +2,42 @@
 title: "05_alternative_models"
 output: html_document
 date: "2026-11-24"
+params:
+  years: ["2019", "2022", "2024"]
+  reg_years: ["2019", "2024"]
+  
+  x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
+  ppo_specs: !r list(
+    "2019" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent,
+    "2024" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent
+    )
+  
+  run_alt: FALSE
+  run_brant: FALSE
+  run_baseline: TRUE
+  
+  x_vector_alt: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+HHSize*ChildPresent"
+  ppo_specs_alt: !r list(
+    "2019" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent + HHSize + HHSize*ChildPresent,
+    "2024" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent + HHSize + HHSize*ChildPresent
+    )
+
 ---
+
+## This workbook is design to be run all the way through.  The second section
+## for the Brant test can be run separately to confirm modeling choices for the
+## PPO model if needed.  Otherwise the workbook outputs finalized models.
+
+# Edit the params section to decide how things will run.  
+# Turn off the alternative sections or the brant test if so diesired 
+# ppo_specs are the specifications for the PPO model.  Specifically because this
+# is FALSE, you include all variables you wish to be parallel and exclude variables
+# you wish to allow to vary by income category.  There is a copy of the Brant
+# test code in this workbook if you wish to confirm.  Be advised that the Brant
+# test is very anti-conservative in large datasets, it is very willing to reject
+# the parallel trends assumption.  Use the visual test as well and look for variables
+# with non-linear paths in their point estimates 
+
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
@@ -15,6 +50,40 @@ library(purrr)
 library(srvyr) # used for logit regressions with complex survey designs
 library(svyVGAM) # used for PPO regressions with complex survey designs 
 library(ggplot2)
+
+
+################################################################################
+############# Model Parameters #################################################
+################################################################################
+
+# this section is where you adjust the models that will be run below.
+# x_vector is your baseline independent variables for the model you wish to test against
+# x_alt are your alternative models you wish to use
+# 
+
+x_vector <- params$x_vector
+
+x_alt <- ("HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+HHSize*ChildPresent") 
+
+
+
+ppo_specs <- params$ppo_specs 
+ppo_specs_alt <- params$ppo_specs_alt 
+
+## years are your years of data, reg_years are the years you are running the models for
+
+years <- params$years
+reg_years <- params$reg_years
+ 
+
+formula <- as.formula(
+  paste("IncCat ~", x_vector)
+)
+
+formula_alt <- as.formula(
+  paste("IncCat~", x_alt)
+)
+
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
@@ -32,13 +101,13 @@ input_dis <- file.path(
   cfg$IPUMS$output_file_ACS_1year_IncDis
 )
 
-years <- c("2019", "2024")
-
 # File lists from config
 data_files <- list(
   `2019` = cfg$IPUMS$output_file_2019_1year,
+  `2022` = cfg$IPUMS$output_file_2022_1year,
   `2024` = cfg$IPUMS$output_file_2024_1year
 )
+
 
 # Construct input file paths in a loop
 for (yr in years) {
@@ -54,15 +123,8 @@ for (yr in years) {
 
 }
 
-x_vector <- ("HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent") 
 
-
-formula <- as.formula(
-  paste("IncCat ~", x_vector)
-)
-
-
- stopifnot(file.exists(input_2019))
+stopifnot(file.exists(input_2019))
 stopifnot(file.exists(input_2024))
 stopifnot(file.exists(input_means))
 stopifnot(file.exists(input_dis))
@@ -75,36 +137,34 @@ stopifnot(file.exists(input_dis))
 ```{r}
  
 
-# Load data in a loop
+# Load data into one dataframe
 
-for (yr in years) {
+ACS_all <- bind_rows(
+  lapply(years, function(yr) {
+    read.csv(get(paste0("input_", yr))) %>%
+      mutate(YEAR = yr)
+  })
+)
 
-  assign(
-    paste0("ACS_", yr, "_1Y"),
-    read.csv(
-      get(paste0("input_", yr))
-    )
-  )
-
-}
 
 # Load the means and distribution data which covers all years
 ACS_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
 
+ 
+
 ```
 
 
-## PPO brant test
+## PPO Brant test for alternative specification
 
-```{r}
+```{r, eval=params$run_brant & eval=params$run_alt}
 
-brant_test_year <- function(yr, formula) {
+brant_test_year <- function(yr, formula_alt) {
 
-  ACS_data <- get(paste0("ACS_", yr, "_1Y"))
-  ACS_data <- ACS_data
-  
+  ACS_data <- ACS_all %>%
+    filter(YEAR==yr)
   
   ACS_data$IncCat <- ordered(
     ACS_data$IncCat,
@@ -472,7 +532,7 @@ plot_parallel_lines_year <- function(brant_obj) {
 
 brant_2024 <- brant_test_year(
   2024,
-  formula = formula
+  formula = formula_alt
 )
 
  
@@ -481,7 +541,419 @@ brant_results <- setNames(
   lapply(
     years,
     brant_test_year,
-    formula = formula
+    formula = formula_alt
+  ),
+  years
+)
+
+brant_plots <- lapply(
+  brant_results,
+  plot_parallel_lines_year
+)
+
+brant_tables <- bind_rows(
+  lapply(
+    brant_results,
+    function(x) x$results
+  )
+)
+
+print(brant_tables)
+
+for (yr in names(brant_plots)) {
+
+  print(
+    brant_plots[[yr]]
+  )
+
+}
+
+```
+## PPO Brant test for baseline specification
+
+```{r, eval=params$run_brant & eval=run_baseline}
+ 
+brant_test_year <- function(yr, formula_alt) {
+
+  ACS_data <- ACS_all %>%
+    filter(YEAR==yr)
+  
+  ACS_data$IncCat <- ordered(
+    ACS_data$IncCat,
+    levels = paste0("Inc", 1:14)
+  )
+
+
+  Weighted_IPUMS <- as_survey(
+    ACS_data,
+    id = CLUSTER,
+    weights = HHWT,
+    strata = STRATA,
+    nest = TRUE,
+    center = TRUE, 
+    scale = FALSE
+  )
+
+  #==================================================
+  # Ordered Logit
+  #==================================================
+
+  m1 <- svyolr(
+    formula,
+    design = Weighted_IPUMS
+  )
+
+  K <- length(m1$lev)
+  P <- length(m1$coef)
+
+  #==================================================
+  # Influence Function
+  #==================================================
+
+  get_infl <- function(k, formula, design) {
+
+    y <- formula[[2]]
+
+    formula[[2]] <- bquote(
+      I(as.numeric(.(y)) > .(k))
+    )
+
+    mk <- svyglm(
+      formula,
+      design,
+      family = quasibinomial,
+      influence = TRUE
+    )
+
+    list(
+      coef(mk),
+      attr(mk, "influence")
+    )
+  }
+
+  fits <- lapply(
+    1:(K - 1),
+    function(k) {
+      get_infl(k, formula, Weighted_IPUMS)
+    }
+  )
+
+  infs <- do.call(
+    cbind,
+    lapply(fits, "[[", 2)
+  )
+
+  combined_V <- vcov(
+    svytotal(
+      infs / weights(Weighted_IPUMS),
+      Weighted_IPUMS
+    )
+  )
+
+  coefs <- lapply(fits, "[[", 1)
+
+  #==================================================
+  # Directional Brant Test
+  #==================================================
+
+  B <- do.call(
+    c,
+    lapply(coefs, "[", -1)
+  )
+
+  intercept_idx <- 1 + (0:(K - 2)) * (P + 1)
+
+  VarB <- combined_V[
+    -intercept_idx,
+    -intercept_idx
+  ]
+
+  D_dir <- diag(P)
+
+  for (k in 2:(K - 1)) {
+    D_dir <- rbind(
+      D_dir,
+      diag(P)
+    )
+  }
+
+  D_dir <- cbind(
+    D_dir,
+    matrix(
+      0,
+      nrow = P * (K - 1),
+      ncol = K - 2
+    )
+  )
+
+  for (k in 1:(K - 2)) {
+
+    D_dir[
+      (P * k) + (1:P),
+      P + k
+    ] <- coefs[[k + 1]][-1]
+
+  }
+
+  VarBinv <- solve(VarB)
+
+  deltahat <- solve(
+    t(D_dir) %*% VarBinv %*% D_dir,
+    t(D_dir) %*% VarBinv %*% B
+  )
+
+  VarDelta <- solve(
+    t(D_dir) %*% VarBinv %*% D_dir
+  )
+
+  i <- P + (1:(K - 2))
+
+  brantTest_dir <- as.numeric(
+    deltahat[i] %*%
+      solve(VarDelta[i, i]) %*%
+      deltahat[i]
+  )
+
+  p_dir <- pchisq(
+    brantTest_dir,
+    df = (K - 2),
+    lower.tail = FALSE
+  )
+
+  #==================================================
+  # Standard Brant Test
+  #==================================================
+
+  D_std <- matrix(
+    0,
+    nrow = P * (K - 2),
+    ncol = P * (K - 1)
+  )
+
+  for (k in 1:(K - 2)) {
+
+    row_idx <- ((k - 1) * P + 1):(k * P)
+
+    col_idx_1 <- 1:P
+
+    col_idx_k <- (k * P + 1):((k + 1) * P)
+
+    D_std[row_idx, col_idx_1] <- diag(P)
+
+    D_std[row_idx, col_idx_k] <- -diag(P)
+
+  }
+
+  diff_B <- D_std %*% B
+
+  Var_diff <- D_std %*% VarB %*% t(D_std)
+
+  X2_omnibus <- as.numeric(
+    t(diff_B) %*%
+      solve(Var_diff) %*%
+      diff_B
+  )
+
+  df_omnibus <- P * (K - 2)
+
+  p_omnibus <- pchisq(
+    X2_omnibus,
+    df = df_omnibus,
+    lower.tail = FALSE
+  )
+
+  #==================================================
+  # Results Table
+  #==================================================
+
+  coef_names <- names(m1$coef)
+
+  results <- data.frame(
+    Test = c(
+      "Omnibus (Directional)",
+      "Omnibus (Standard)",
+      coef_names
+    ),
+    Chi2 = NA,
+    df = NA,
+    p_value = NA
+  )
+
+  results[1, 2:4] <- c(
+    brantTest_dir,
+    K - 2,
+    p_dir
+  )
+
+  results[2, 2:4] <- c(
+    X2_omnibus,
+    df_omnibus,
+    p_omnibus
+  )
+
+  for (p in 1:P) {
+
+    p_rows <- seq(
+      from = p,
+      to = P * (K - 2),
+      by = P
+    )
+
+    D_p <- D_std[
+      p_rows,
+      ,
+      drop = FALSE
+    ]
+
+    diff_p <- D_p %*% B
+
+    Var_p <- D_p %*% VarB %*% t(D_p)
+
+    X2_p <- as.numeric(
+      t(diff_p) %*%
+        solve(Var_p) %*%
+        diff_p
+    )
+
+    p_val <- pchisq(
+      X2_p,
+      df = K - 2,
+      lower.tail = FALSE
+    )
+
+    results[p + 2, 2:4] <- c(
+      X2_p,
+      K - 2,
+      p_val
+    )
+  }
+
+  results$Chi2 <- round(results$Chi2, 3)
+  results$p_value <- round(results$p_value, 4)
+
+  results$YEAR <- yr
+
+
+list(
+  year = yr,
+  results = results,
+  coefs = coefs,
+  combined_V = combined_V,
+  m1 = m1,
+  K = K,
+  P = P
+)
+
+
+
+}
+
+## separate plotting function
+
+
+plot_parallel_lines_year <- function(brant_obj) {
+
+  year <- brant_obj$year
+
+  coefs <- brant_obj$coefs
+  combined_V <- brant_obj$combined_V
+  m1 <- brant_obj$m1
+  K <- brant_obj$K
+  P <- brant_obj$P
+
+  conditional_V <- lapply(
+    1:(K - 1),
+    function(k) {
+
+      start_idx <- (k - 1) * (P + 1) + 2
+      end_idx   <- (k - 1) * (P + 1) + P + 1
+
+      diag(
+        combined_V[
+          start_idx:end_idx,
+          start_idx:end_idx
+        ]
+      )
+    }
+  )
+
+  res <- data.frame(
+    variable = rep(
+      names(coefs[[1]])[-1],
+      each = K - 1
+    ),
+    cutpoint = rep(
+      names(m1$zeta),
+      P
+    ),
+    estimate = as.vector(
+      do.call(rbind, coefs)[, -1]
+    ),
+    se = sqrt(
+      do.call(c, conditional_V)
+    )
+  )
+
+  res$cutpoint <- factor(
+    res$cutpoint,
+    levels = rev(names(m1$zeta)),
+    ordered = TRUE
+  )
+
+  res$lower <- res$estimate - 1.96 * res$se
+  res$upper <- res$estimate + 1.96 * res$se
+
+  ggplot(
+    res,
+    aes(
+      y = cutpoint,
+      colour = cutpoint
+    )
+  ) +
+    geom_point(
+      aes(x = estimate)
+    ) +
+    geom_linerange(
+      aes(
+        xmin = lower,
+        xmax = upper
+      )
+    ) +
+    facet_wrap(
+      ~ variable,
+      scales = "free"
+    ) +
+    theme(
+      legend.position = "none"
+    ) +
+    labs(
+      title = paste(
+        "Parallel Lines Diagnostic",
+        year
+      )
+    ) +
+    geom_vline(
+      aes(xintercept = z),
+      linetype = "dotted",
+      data = data.frame(
+        z = m1$coef,
+        variable = names(coefs[[1]])[-1]
+      )
+    )
+}
+
+brant_2024 <- brant_test_year(
+  2024,
+  formula = formula_alt
+)
+
+ 
+
+brant_results <- setNames(
+  lapply(
+    years,
+    brant_test_year,
+    formula = formula_alt
   ),
   years
 )
@@ -511,32 +983,22 @@ for (yr in names(brant_plots)) {
 ```
 
 
-
 # Rerunning all models with the alternative specification
 
-```{r}
+```{r, eval=run_alt}
 
-# modify this lookup table for the PPO models. After running the brant tests
-# put the varriables that should not be parellel in here.  The initial 1 is for
+# modify this lookup table for the PPO models. After running the Brant tests
+# put the variables that should not be parallel in here.  The initial 1 is for
 # the intercepts which should differ across the model. 
-ppo_specs <- list(
-  "2019" = FALSE ~ 1+LF+ChildPresent+SeniorPresent+HHSize,
-  "2024" = FALSE ~ 1+LF+ChildPresent+SeniorPresent+HHSize
-)
-
-
 
 fit_models_year <- function(
-  yr,
-  x_vector,
-  ACS_means,
-  ppo_specs
-  ) 
-  {
-  ACS_data <- get(paste0("ACS_", yr, "_1Y"))
+    yr,
+    x_vector,
+    ppo_specs
+) {
 
-  # select the row corresponding to the year
-
+  ACS_data <- ACS_all %>%
+    filter(YEAR == yr)
 
   Weighted_IPUMS <- as_survey(
     ACS_data,
@@ -544,7 +1006,7 @@ fit_models_year <- function(
     weights = HHWT,
     strata = STRATA,
     nest = TRUE,
-    center = TRUE, 
+    center = TRUE,
     scale = FALSE
   )
 
@@ -552,6 +1014,20 @@ fit_models_year <- function(
     ACS_data %>%
       select(num_range("Inc", 1:14))
   )
+
+  # ==================================================
+  # Training metadata
+  # ==================================================
+
+  train_distribution <- ACS_data %>%
+    summarise(
+      YEAR = first(YEAR),
+      n = n(),
+      across(
+        all_of(y_vector),
+        ~ weighted.mean(.x, HHWT)
+      )
+    )
 
   # ==================================================
   # Binary logit models
@@ -573,55 +1049,17 @@ fit_models_year <- function(
 
   names(logit_models) <- y_vector
 
-  logit_pred_matrix <- sapply(
-    logit_models,
-    predict,
-    newdata = ACS_means,
-    type = "response"
-  )
-
-logit_predictions <- as.data.frame(logit_pred_matrix) %>%
-  mutate(
-    YEAR = ACS_means$YEAR,
-    model_year = yr
-  ) %>%
-  relocate(YEAR, model_year)
-
   # ==================================================
   # Multinomial Logit
   # ==================================================
 
   mlogit_model <- svy_vglm(
-    as.formula(paste("IncCat ~", x_vector)),
+    as.formula(
+      paste("IncCat ~", paste(x_vector, collapse = " + "))
+    ),
     design = Weighted_IPUMS,
     family = multinomial(refLevel = "Inc1")
   )
-
-  mlogit_predictions <- predict(
-    mlogit_model,
-    newdata = ACS_means,
-    type = "response"
-  )
-
-  ordered_cols <- stringr::str_sort(
-    colnames(mlogit_predictions),
-    numeric = TRUE
-  )
-
-  mlogit_predictions <- mlogit_predictions[
-    ,
-    ordered_cols,
-    drop = FALSE
-  ]
-
-mlogit_predictions <- as.data.frame(
-  mlogit_predictions
-) %>%
-  mutate(
-    YEAR = ACS_means$YEAR,
-    model_year = yr
-  ) %>%
-  relocate(YEAR, model_year)
 
   # ==================================================
   # Bespoke Model
@@ -634,6 +1072,11 @@ mlogit_predictions <- as.data.frame(
         p.value < 0.05,
         term != "(Intercept)"
       )
+  )
+
+  bespoke_terms <- purrr::map(
+    sig_coeffs_list,
+    ~ .x$term
   )
 
   bespoke_models <- purrr::map2(
@@ -660,23 +1103,8 @@ mlogit_predictions <- as.data.frame(
   )
 
   names(bespoke_models) <- y_vector
+  names(bespoke_terms) <- y_vector
 
-  bespoke_pred_matrix <- sapply(
-    bespoke_models,
-    predict,
-    newdata =ACS_means,
-    type = "response"
-  )
-
-bespoke_predictions <- as.data.frame(
-  bespoke_pred_matrix
-) %>%
-  mutate(
-    YEAR = ACS_means$YEAR,
-    model_year = yr
-  ) %>%
-  relocate(YEAR, model_year)
-  
   # ==================================================
   # PPO Model
   # ==================================================
@@ -686,7 +1114,10 @@ bespoke_predictions <- as.data.frame(
   if (!is.null(parallel_spec)) {
 
     ppo_formula <- as.formula(
-      paste("IncCat ~", x_vector)
+      paste(
+        "IncCat ~",
+        paste(x_vector, collapse = " + ")
+      )
     )
 
     ppo_model <- svy_vglm(
@@ -698,38 +1129,11 @@ bespoke_predictions <- as.data.frame(
       design = Weighted_IPUMS
     )
 
-    ppo_predictions <- predict(
-      ppo_model,
-      newdata = ACS_means,
-      type = "response"
-    )
-
-    ordered_cols <- stringr::str_sort(
-      colnames(ppo_predictions),
-      numeric = TRUE
-    )
-
-    ppo_predictions <- ppo_predictions[
-      ,
-      ordered_cols,
-      drop = FALSE
-    ]
-
-ppo_predictions <- as.data.frame(
-  ppo_predictions
-) %>%
-  mutate(
-    YEAR = ACS_means$YEAR,
-    model_year = yr
-  ) %>%
-  relocate(YEAR, model_year)
-
     ppo_note <- NULL
 
   } else {
 
     ppo_model <- NULL
-    ppo_predictions <- NULL
 
     ppo_note <- paste(
       "No PPO model specified for year",
@@ -737,27 +1141,229 @@ ppo_predictions <- as.data.frame(
     )
 
     message(ppo_note)
-
   }
 
-  
+  # ==================================================
+  # Return results
+  # ==================================================
+
   list(
     year = yr,
+    training_rows = nrow(ACS_data),
+    x_vector = x_vector,
+    y_vector = y_vector,  # <--- ADD THIS LINE
 
+    ppo_spec = parallel_spec,
+    ppo_note = ppo_note,
+    training_distribution = train_distribution,
     logit_models = logit_models,
     mlogit_model = mlogit_model,
     bespoke_models = bespoke_models,
-    ppo_model = ppo_model,
+    bespoke_terms = bespoke_terms,
+    ppo_model = ppo_model
+  )
+}
 
-    logit_predictions = logit_predictions,
-    mlogit_predictions = mlogit_predictions,
-    bespoke_predictions = bespoke_predictions,
-    ppo_predictions = ppo_predictions,
 
-    ppo_note = ppo_note
+model_results <- setNames(
+  lapply(
+    years,
+    fit_models_year,
+    x_vector = x_alt,
+    ppo_specs = ppo_specs_alt
+  ),
+  years
+)
+
+model_bundle_alt <- list(
+  model_results = model_results,
+  train_years = years,
+  x_vector = x_alt,
+  ppo_specs = ppo_specs,
+  created = Sys.time()
+)
+```
+
+
+# Rerunning all models with baseline specifications 
+
+```{r, eval=run_baseline}
+
+# modify this lookup table for the PPO models. After running the brant tests
+# put the variables that should not be parallel in here.  The initial 1 is for
+# the intercepts which should differ across the model. 
+
+fit_models_year <- function(
+    yr,
+    x_vector,
+    ppo_specs
+) {
+
+  ACS_data <- ACS_all %>%
+    filter(YEAR == yr)
+
+  Weighted_IPUMS <- as_survey(
+    ACS_data,
+    id = CLUSTER,
+    weights = HHWT,
+    strata = STRATA,
+    nest = TRUE,
+    center = TRUE,
+    scale = FALSE
   )
 
+  y_vector <- names(
+    ACS_data %>%
+      select(num_range("Inc", 1:14))
+  )
 
+  # ==================================================
+  # Training metadata
+  # ==================================================
+
+  train_distribution <- ACS_data %>%
+    summarise(
+      YEAR = first(YEAR),
+      n = n(),
+      across(
+        all_of(y_vector),
+        ~ weighted.mean(.x, HHWT)
+      )
+    )
+
+  # ==================================================
+  # Binary logit models
+  # ==================================================
+
+  logit_models <- lapply(y_vector, function(y) {
+
+    logit_formula <- reformulate(
+      termlabels = x_vector,
+      response = y
+    )
+
+    svyglm(
+      logit_formula,
+      design = Weighted_IPUMS,
+      family = quasibinomial(link = "logit")
+    )
+  })
+
+  names(logit_models) <- y_vector
+
+  # ==================================================
+  # Multinomial Logit
+  # ==================================================
+
+  mlogit_model <- svy_vglm(
+    as.formula(
+      paste("IncCat ~", paste(x_vector, collapse = " + "))
+    ),
+    design = Weighted_IPUMS,
+    family = multinomial(refLevel = "Inc1")
+  )
+
+  # ==================================================
+  # Bespoke Model
+  # ==================================================
+
+  sig_coeffs_list <- purrr::map(
+    logit_models,
+    ~ broom::tidy(.x) %>%
+      filter(
+        p.value < 0.05,
+        term != "(Intercept)"
+      )
+  )
+
+  bespoke_terms <- purrr::map(
+    sig_coeffs_list,
+    ~ .x$term
+  )
+
+  bespoke_models <- purrr::map2(
+    logit_models,
+    sig_coeffs_list,
+    ~ {
+
+      sig_terms <- .y$term
+
+      if (length(sig_terms) == 0) {
+        return(.x)
+      }
+
+      response_var <- all.vars(formula(.x))[1]
+
+      update(
+        .x,
+        formula = reformulate(
+          sig_terms,
+          response = response_var
+        )
+      )
+    }
+  )
+
+  names(bespoke_models) <- y_vector
+  names(bespoke_terms) <- y_vector
+
+  # ==================================================
+  # PPO Model
+  # ==================================================
+
+  parallel_spec <- ppo_specs[[as.character(yr)]]
+
+  if (!is.null(parallel_spec)) {
+
+    ppo_formula <- as.formula(
+      paste(
+        "IncCat ~",
+        paste(x_vector, collapse = " + ")
+      )
+    )
+
+    ppo_model <- svy_vglm(
+      formula = ppo_formula,
+      family = cumulative(
+        link = "logitlink",
+        parallel = parallel_spec
+      ),
+      design = Weighted_IPUMS
+    )
+
+    ppo_note <- NULL
+
+  } else {
+
+    ppo_model <- NULL
+
+    ppo_note <- paste(
+      "No PPO model specified for year",
+      yr
+    )
+
+    message(ppo_note)
+  }
+
+  # ==================================================
+  # Return results
+  # ==================================================
+
+  list(
+    year = yr,
+    training_rows = nrow(ACS_data),
+    x_vector = x_vector,
+    y_vector = y_vector,  # <--- ADD THIS LINE
+
+    ppo_spec = parallel_spec,
+    ppo_note = ppo_note,
+    training_distribution = train_distribution,
+    logit_models = logit_models,
+    mlogit_model = mlogit_model,
+    bespoke_models = bespoke_models,
+    bespoke_terms = bespoke_terms,
+    ppo_model = ppo_model
+  )
 }
 
 years <- c(2019, 2024)
@@ -767,142 +1373,777 @@ model_results <- setNames(
     years,
     fit_models_year,
     x_vector = x_vector,
-    ACS_means = ACS_means,
     ppo_specs = ppo_specs
   ),
   years
 )
 
+model_bundle_baseline <- list(
+  model_results = model_results,
+  train_years = years,
+  x_vector = x_vector,
+  ppo_specs = ppo_specs,
+  created = Sys.time()
+)
+
+# saveRDS(
+#   model_bundle,
+#   "income_models.rds")
+
 
 ```
 
-#Export predictions as csv 
 
-```{r}
+## make predictions for all households and at means for alternative specification
 
-#isolate predictions
-#combine them into one prediction file
-#export
+```{r, eval=params$run_alt}
 
-
-
-
-build_model_comparison_data <- function(
-    model_results,
-    observed_data,
-    ACS_means,
-    years = names(model_results),
-    models
+predict_model_bundle <- function(
+    model_bundle,
+    ACS_all
 ) {
 
-  income_cols <- names(observed_data)[
-    grepl("^Inc\\d+$", names(observed_data))
-  ]
+  prediction_results <- lapply(
+    model_bundle$model_results,
+    function(model_object) {
 
-  # --------------------------------------------------
-  # Stack all model predictions
-  # --------------------------------------------------
+      train_year <- model_object$year
 
-  all_models <- tidyr::expand_grid(
-    model_year = years,
-    model = models
-  ) %>%
-    purrr::pmap_dfr(
-      function(model_year, model) {
+      predict_data <- ACS_all %>%
+        filter(YEAR != train_year)
 
-        model_results[[as.character(model_year)]][[
-          paste0(model, "_predictions")
-        ]] %>%
-          mutate(model = model)
+      hh_info <- predict_data %>%
+        select(
+          YEAR,
+          HHWT,
+          STRATA,
+          CLUSTER,
+          IncCat
+        )
 
+      # Fallback ensures this works even without re-running fit_models_year
+      income_cols <- model_object$y_vector %||% names(model_object$logit_models)
+
+      # ==========================================
+      # Helper function
+      # ==========================================
+
+      format_predictions <- function(
+          pred_matrix,
+          model_name
+      ) {
+
+        pred_df <- as.data.frame(pred_matrix)
+
+        bind_cols(
+          hh_info,
+          pred_df
+        ) %>%
+          mutate(
+            model_year = train_year,
+            model = model_name
+          ) %>%
+          relocate(
+            YEAR,
+            model_year,
+            model,
+            IncCat,
+            HHWT,
+            STRATA,
+            CLUSTER
+          )
       }
-    )
 
-  # --------------------------------------------------
-  # Convert prediction shares to long
-  # --------------------------------------------------
+      # ==========================================
+      # Binary Logit
+      # ==========================================
 
-  all_models_long <- all_models %>%
-    pivot_longer(
-      cols = all_of(income_cols),
-      names_to = "IncCat",
-      values_to = "predicted_share"
-    )
-
-  # --------------------------------------------------
-  # Join total HH by year and create predicted counts
-  # --------------------------------------------------
-
-  all_models_long <- all_models_long %>%
-    left_join(
-      ACS_means %>%
-        select(YEAR, NHH),
-      by = "YEAR"
-    ) %>%
-    mutate(
-      predicted_HH = predicted_share * NHH
-    )
-
-  # --------------------------------------------------
-  # Observed HH counts to long
-  # --------------------------------------------------
-
-  observed_long <- observed_data %>%
-    pivot_longer(
-      cols = all_of(income_cols),
-      names_to = "IncCat",
-      values_to = "observed_HH"
-    )
-
-  # --------------------------------------------------
-  # Join observed counts
-  # --------------------------------------------------
-
-  joined_models <- all_models_long %>%
-    right_join(
-      observed_long,
-      by = c("YEAR", "IncCat")
-    ) %>%
-    mutate(
-      IncCat = ordered(
-        IncCat,
-        levels = income_cols
+      logit_pred <- sapply(
+        model_object$logit_models,
+        predict,
+        newdata = predict_data,
+        type = "response"
       )
-    )
 
-  joined_models
+      logit_pred <- as.data.frame(logit_pred)
+      names(logit_pred) <- income_cols
+
+      logit_df <- format_predictions(
+        logit_pred,
+        "logit"
+      )
+
+      # ==========================================
+      # Bespoke Logit
+      # ==========================================
+
+      bespoke_pred <- sapply(
+        model_object$bespoke_models,
+        predict,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      bespoke_pred <- as.data.frame(bespoke_pred)
+      names(bespoke_pred) <- income_cols
+
+      bespoke_df <- format_predictions(
+        bespoke_pred,
+        "bespoke"
+      )
+
+      # ==========================================
+      # Multinomial Logit
+      # ==========================================
+
+      mlogit_pred <- predict(
+        model_object$mlogit_model,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      mlogit_pred <- as.data.frame(mlogit_pred)
+
+      # Select columns directly by name if they match income_cols, 
+      # otherwise map them from the model's response levels
+      if (all(income_cols %in% names(mlogit_pred))) {
+        mlogit_pred <- mlogit_pred[, income_cols, drop = FALSE]
+      } else {
+        names(mlogit_pred) <- levels(predict_data$IncCat)
+        mlogit_pred <- mlogit_pred[, income_cols, drop = FALSE]
+      }
+
+      mlogit_df <- format_predictions(
+        mlogit_pred,
+        "mlogit"
+      )
+
+      # ==========================================
+      # PPO
+      # ==========================================
+
+      ppo_df <- NULL
+
+      if (!is.null(model_object$ppo_model)) {
+
+        ppo_pred <- predict(
+          model_object$ppo_model,
+          newdata = predict_data,
+          type = "response"
+        )
+
+        ppo_pred <- as.data.frame(ppo_pred)
+
+        if (all(income_cols %in% names(ppo_pred))) {
+          ppo_pred <- ppo_pred[, income_cols, drop = FALSE]
+        } else {
+          names(ppo_pred) <- levels(predict_data$IncCat)
+          ppo_pred <- ppo_pred[, income_cols, drop = FALSE]
+        }
+
+        ppo_df <- format_predictions(
+          ppo_pred,
+          "ppo"
+        )
+      }
+
+      bind_rows(
+        logit_df,
+        bespoke_df,
+        mlogit_df,
+        ppo_df
+      )
+
+    }
+  )
+
+  bind_rows(prediction_results)
+
 }
 
-joined_models <- build_model_comparison_data(
-  model_results = model_results,
-  observed_data = ACS_1year_dis,
-  ACS_means = ACS_means,
-  years = c(2019, 2024),
-  models = c("logit", "mlogit", "ppo", "bespoke")
+predict_means_bundle <- function(
+    model_bundle,
+    ACS_means
+) {
+
+  prediction_results <- lapply(
+    model_bundle$model_results,
+    function(model_object) {
+
+      train_year <- model_object$year
+
+      predict_data <- ACS_means %>%
+        filter(YEAR != train_year)
+
+      # Fallback ensures this works even without re-running fit_models_year
+      income_cols <- model_object$y_vector %||% names(model_object$logit_models)
+
+      # ==========================================
+      # Helper function
+      # ==========================================
+
+      
+      format_predictions <- function(
+         pred_matrix,
+          model_name
+      ) {
+
+        pred_df <- as.data.frame(pred_matrix)
+
+        pred_df %>%
+         mutate(
+            YEAR = predict_data$YEAR,
+            model_year = train_year,
+            model = model_name
+         ) %>%
+          relocate(
+            YEAR,
+            model_year,
+            model
+          )
+}
+
+
+      # ==========================================
+      # Binary Logit
+      # ==========================================
+
+      logit_pred <- sapply(
+        model_object$logit_models,
+        predict,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      logit_pred <- as.data.frame(logit_pred)
+      names(logit_pred) <- income_cols
+
+      logit_df <- format_predictions(
+        logit_pred,
+        "logit"
+      )
+
+      # ==========================================
+      # Bespoke Logit
+      # ==========================================
+
+      bespoke_pred <- sapply(
+        model_object$bespoke_models,
+        predict,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      bespoke_pred <- as.data.frame(bespoke_pred)
+      names(bespoke_pred) <- income_cols
+
+      bespoke_df <- format_predictions(
+        bespoke_pred,
+        "bespoke"
+      )
+
+      # ==========================================
+      # Multinomial Logit
+      # ==========================================
+
+      mlogit_pred <- predict(
+        model_object$mlogit_model,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      mlogit_pred <- as.data.frame(mlogit_pred)
+
+      # Select columns directly by name if they match income_cols, 
+      # otherwise map them from the model's response levels
+      if (all(income_cols %in% names(mlogit_pred))) {
+        mlogit_pred <- mlogit_pred[, income_cols, drop = FALSE]
+      } else {
+        names(mlogit_pred) <- levels(predict_data$IncCat)
+        mlogit_pred <- mlogit_pred[, income_cols, drop = FALSE]
+      }
+
+      mlogit_df <- format_predictions(
+        mlogit_pred,
+        "mlogit"
+      )
+
+      # ==========================================
+      # PPO
+      # ==========================================
+
+      ppo_df <- NULL
+
+      if (!is.null(model_object$ppo_model)) {
+
+        ppo_pred <- predict(
+          model_object$ppo_model,
+          newdata = predict_data,
+          type = "response"
+        )
+
+        ppo_pred <- as.data.frame(ppo_pred)
+
+        if (all(income_cols %in% names(ppo_pred))) {
+          ppo_pred <- ppo_pred[, income_cols, drop = FALSE]
+        } else {
+          names(ppo_pred) <- levels(predict_data$IncCat)
+          ppo_pred <- ppo_pred[, income_cols, drop = FALSE]
+        }
+
+        ppo_df <- format_predictions(
+          ppo_pred,
+          "ppo"
+        )
+      }
+
+      bind_rows(
+        logit_df,
+        bespoke_df,
+        mlogit_df,
+        ppo_df
+      )
+
+    }
+  )
+
+  bind_rows(prediction_results)
+
+}
+
+
+
+
+hh_predictions_alt <- predict_model_bundle(
+  model_bundle = model_bundle_alt,
+  ACS_all = ACS_all
 )
 
 
+
+mean_predicitons_alt <- predict_means_bundle(
+  model_bundle = model_bundle_alt,
+  ACS_means = ACS_means
+)
+
+
+
 ```
 
-#export as csv
-
-```{r}
-  # create filepath for predicted HH
-  output_predictions <- file.path(
-    cfg$paths$output_dir,
-    cfg$Alternative$output_file_alternative_1year
-  )
 
  
- # write csv for predicted HH models
-  write.csv(
-    joined_models,
-    output_predictions,
-    row.names = FALSE
+## make predictions for all households and at means for baseline specification
+
+```{r, eval=run_baseline}
+
+predict_model_bundle <- function(
+    model_bundle,
+    ACS_all
+) {
+
+  prediction_results <- lapply(
+    model_bundle$model_results,
+    function(model_object) {
+
+      train_year <- model_object$year
+
+      predict_data <- ACS_all %>%
+        filter(YEAR != train_year)
+
+      hh_info <- predict_data %>%
+        select(
+          YEAR,
+          HHWT,
+          STRATA,
+          CLUSTER,
+          IncCat
+        )
+
+      # Fallback ensures this works even without re-running fit_models_year
+      income_cols <- model_object$y_vector %||% names(model_object$logit_models)
+
+      # ==========================================
+      # Helper function
+      # ==========================================
+
+      format_predictions <- function(
+          pred_matrix,
+          model_name
+      ) {
+
+        pred_df <- as.data.frame(pred_matrix)
+
+        bind_cols(
+          hh_info,
+          pred_df
+        ) %>%
+          mutate(
+            model_year = train_year,
+            model = model_name
+          ) %>%
+          relocate(
+            YEAR,
+            model_year,
+            model,
+            IncCat,
+            HHWT,
+            STRATA,
+            CLUSTER
+          )
+      }
+
+      # ==========================================
+      # Binary Logit
+      # ==========================================
+
+      logit_pred <- sapply(
+        model_object$logit_models,
+        predict,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      logit_pred <- as.data.frame(logit_pred)
+      names(logit_pred) <- income_cols
+
+      logit_df <- format_predictions(
+        logit_pred,
+        "logit"
+      )
+
+      # ==========================================
+      # Bespoke Logit
+      # ==========================================
+
+      bespoke_pred <- sapply(
+        model_object$bespoke_models,
+        predict,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      bespoke_pred <- as.data.frame(bespoke_pred)
+      names(bespoke_pred) <- income_cols
+
+      bespoke_df <- format_predictions(
+        bespoke_pred,
+        "bespoke"
+      )
+
+      # ==========================================
+      # Multinomial Logit
+      # ==========================================
+
+      mlogit_pred <- predict(
+        model_object$mlogit_model,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      mlogit_pred <- as.data.frame(mlogit_pred)
+
+      # Select columns directly by name if they match income_cols, 
+      # otherwise map them from the model's response levels
+      if (all(income_cols %in% names(mlogit_pred))) {
+        mlogit_pred <- mlogit_pred[, income_cols, drop = FALSE]
+      } else {
+        names(mlogit_pred) <- levels(predict_data$IncCat)
+        mlogit_pred <- mlogit_pred[, income_cols, drop = FALSE]
+      }
+
+      mlogit_df <- format_predictions(
+        mlogit_pred,
+        "mlogit"
+      )
+
+      # ==========================================
+      # PPO
+      # ==========================================
+
+      ppo_df <- NULL
+
+      if (!is.null(model_object$ppo_model)) {
+
+        ppo_pred <- predict(
+          model_object$ppo_model,
+          newdata = predict_data,
+          type = "response"
+        )
+
+        ppo_pred <- as.data.frame(ppo_pred)
+
+        if (all(income_cols %in% names(ppo_pred))) {
+          ppo_pred <- ppo_pred[, income_cols, drop = FALSE]
+        } else {
+          names(ppo_pred) <- levels(predict_data$IncCat)
+          ppo_pred <- ppo_pred[, income_cols, drop = FALSE]
+        }
+
+        ppo_df <- format_predictions(
+          ppo_pred,
+          "ppo"
+        )
+      }
+
+      bind_rows(
+        logit_df,
+        bespoke_df,
+        mlogit_df,
+        ppo_df
+      )
+
+    }
   )
 
- #clean up the memory
-rm(list = ls())
+  bind_rows(prediction_results)
+
+}
+
+predict_means_bundle <- function(
+    model_bundle,
+    ACS_means
+) {
+
+  prediction_results <- lapply(
+    model_bundle$model_results,
+    function(model_object) {
+
+      train_year <- model_object$year
+
+      predict_data <- ACS_means %>%
+        filter(YEAR != train_year)
+
+      # Fallback ensures this works even without re-running fit_models_year
+      income_cols <- model_object$y_vector %||% names(model_object$logit_models)
+
+      # ==========================================
+      # Helper function
+      # ==========================================
+
+      
+      format_predictions <- function(
+         pred_matrix,
+          model_name
+      ) {
+
+        pred_df <- as.data.frame(pred_matrix)
+
+        pred_df %>%
+         mutate(
+            YEAR = predict_data$YEAR,
+            model_year = train_year,
+            model = model_name
+         ) %>%
+          relocate(
+            YEAR,
+            model_year,
+            model
+          )
+}
+
+
+      # ==========================================
+      # Binary Logit
+      # ==========================================
+
+      logit_pred <- sapply(
+        model_object$logit_models,
+        predict,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      logit_pred <- as.data.frame(logit_pred)
+      names(logit_pred) <- income_cols
+
+      logit_df <- format_predictions(
+        logit_pred,
+        "logit"
+      )
+
+      # ==========================================
+      # Bespoke Logit
+      # ==========================================
+
+      bespoke_pred <- sapply(
+        model_object$bespoke_models,
+        predict,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      bespoke_pred <- as.data.frame(bespoke_pred)
+      names(bespoke_pred) <- income_cols
+
+      bespoke_df <- format_predictions(
+        bespoke_pred,
+        "bespoke"
+      )
+
+      # ==========================================
+      # Multinomial Logit
+      # ==========================================
+
+      mlogit_pred <- predict(
+        model_object$mlogit_model,
+        newdata = predict_data,
+        type = "response"
+      )
+
+      mlogit_pred <- as.data.frame(mlogit_pred)
+
+      # Select columns directly by name if they match income_cols, 
+      # otherwise map them from the model's response levels
+      if (all(income_cols %in% names(mlogit_pred))) {
+        mlogit_pred <- mlogit_pred[, income_cols, drop = FALSE]
+      } else {
+        names(mlogit_pred) <- levels(predict_data$IncCat)
+        mlogit_pred <- mlogit_pred[, income_cols, drop = FALSE]
+      }
+
+      mlogit_df <- format_predictions(
+        mlogit_pred,
+        "mlogit"
+      )
+
+      # ==========================================
+      # PPO
+      # ==========================================
+
+      ppo_df <- NULL
+
+      if (!is.null(model_object$ppo_model)) {
+
+        ppo_pred <- predict(
+          model_object$ppo_model,
+          newdata = predict_data,
+          type = "response"
+        )
+
+        ppo_pred <- as.data.frame(ppo_pred)
+
+        if (all(income_cols %in% names(ppo_pred))) {
+          ppo_pred <- ppo_pred[, income_cols, drop = FALSE]
+        } else {
+          names(ppo_pred) <- levels(predict_data$IncCat)
+          ppo_pred <- ppo_pred[, income_cols, drop = FALSE]
+        }
+
+        ppo_df <- format_predictions(
+          ppo_pred,
+          "ppo"
+        )
+      }
+
+      bind_rows(
+        logit_df,
+        bespoke_df,
+        mlogit_df,
+        ppo_df
+      )
+
+    }
+  )
+
+  bind_rows(prediction_results)
+
+}
+
+
+
+
+hh_predictions_base <- predict_model_bundle(
+  model_bundle = model_bundle_baseline,
+  ACS_all = ACS_all
+)
+
+
+
+mean_predicitons_base <- predict_means_bundle(
+  model_bundle = model_bundle_baseline,
+  ACS_means = ACS_means
+)
+
+
+
+```
+
+
+
+
+#export alternative models
+
+```{r, eval=run_alt}
+ #create file path for predictions
+
+  file_pred_hh_alt <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_file_hh_alternative_1year
+  )
+
+  file_pred_mean_alt <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_file_means_alternative_1year
+  ) 
+
+ # save the RDS file
+  saveRDS(
+    hh_predictions_alt,
+    file_pred_hh_alt
+  )
+
+ # save the RDS file
+  saveRDS(
+    mean_predicitons_alt,
+    file_pred_mean_alt
+  )
+
+
+
+ 
+
+```
+
+
+#export baseline models
+
+```{r, eval=run_baseline}
+#create file path for predictions
+
+  file_pred_hh_base <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_file_hh_baseline_1year
+  )
+
+  file_pred_mean_base <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_file_means_baseline_1year
+  ) 
+
+ # save the RDS file
+  saveRDS(
+    hh_predictions_base,
+    file_pred_hh_base
+  )
+
+ # save the RDS file
+  saveRDS(
+    mean_predicitons_base,
+    file_pred_mean_base
+  )
+
+
+
+ 
+
+
+```
+
+
+```{r}
+
+ #clean up the memory regardless of which models were run
+#  rm(list = ls())
 
 ```
 

@@ -30,186 +30,345 @@ input_dis <- file.path(
 
 #filepath for alternative model
 
-input_alternative <- file.path(
-  cfg$paths$output_dir,
-  cfg$Alternative$output_file_alternative_1year
-)
-
-years <- c("2019", "2024")
-
-# File lists from config
-logit_files <- list(
-  `2019` = cfg$Predict$output_file_logit_2019_1year,
-  `2024` = cfg$Predict$output_file_logit_2024_1year
-)
-
-mlogit_files <- list(
-  `2019` = cfg$Predict$output_file_Mult_2019_1year,
-  `2024` = cfg$Predict$output_file_Mult_2024_1year
-)
-
-bespoke_files <- list(
-  `2019` = cfg$Predict$output_file_bespoke_2019_1year,
-  `2024` = cfg$Predict$output_file_bespoke_2024_1year
-)
-
-ppo_files <- list(
-  `2019` = cfg$Predict$output_file_ppo_2019_1year,
-  `2024` = cfg$Predict$output_file_ppo_2024_1year
-)
-
-# Construct input file paths in a loop
-for (yr in years) {
-
-  assign(
-    paste0("predict_logit_", yr),
-    file.path(
-      cfg$paths$output_dir,
-      logit_files[[yr]]
-    )
+file_pred_hh_alt <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_file_hh_alternative_1year
   )
 
-  assign(
-    paste0("predict_mlogit_", yr),
-    file.path(
-      cfg$paths$output_dir,
-      mlogit_files[[yr]]
-    )
+file_pred_mean_alt <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_file_means_alternative_1year
+  ) 
+
+## file path for baseline models
+
+file_pred_hh_base <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_file_hh_baseline_1year
   )
 
-  assign(
-    paste0("predict_bespoke_", yr),
-    file.path(
-      cfg$paths$output_dir,
-      bespoke_files[[yr]]
-    )
-  )
-
-  assign(
-    paste0("predict_ppo_", yr),
-    file.path(
-      cfg$paths$output_dir,
-      ppo_files[[yr]]
-    )
-  )
-}
-
- 
+file_pred_mean_base <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_file_means_baseline_1year
+  ) 
 
 ```
 
 
 
-## Load the predictions and means data
-
+## Load the model bundles
 
 ```{r}
-years <- c("2019", "2024")
 
-# Load data in a loop
+# load predictions
 
-for (yr in years) {
+hh_base_pred <-readRDS(file_pred_hh_base)
+mean_base_pred <-readRDS(file_pred_mean_base)
 
-  assign(
-    paste0("predict_logit_", yr),
-    read.csv(
-      get(paste0("predict_logit_", yr))
-    )
-  )
-  
-  assign(
-    paste0("predict_mlogit_", yr),
-    read.csv(
-      get(paste0("predict_mlogit_", yr))
-    )
-  )
-  
-  assign(
-    paste0("predict_bespoke_", yr),
-    read.csv(
-      get(paste0("predict_bespoke_", yr))
-    )
-  )  
-
-  assign(
-    paste0("predict_ppo_", yr),
-    read.csv(
-      get(paste0("predict_ppo_", yr))
-    )
-  )    
-}
+hh_alt_pred <-readRDS(file_pred_hh_alt)
+mean_alt_pred <-readRDS(file_pred_mean_alt)
 
 # Load the means and distibution data which covers all years
 ACS_1year_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
 
-joined_models_alt <-read.csv(file.path(input_alternative))
+ 
 
 
 ```
 
 
-## Calculate the number of HH in each category 
+## Calculate the RMSE and RPS of individual HH
 ```{r}
+ 
+
+##helper function that calculates ranked probability scores
 
 
-years <- c("2019", "2024")
+calc_rps <- function(obs_cat, probs, categories) {
 
-# Probabilities just list the probability of an average household belonging to
-# each income category.  Here they are multiplied by the number of households
-# in San Diego that year to produce counts of the number of predicted HH per bin
-# new df are produced for each model which insert "HH" before the year
+  obs_index <- match(obs_cat, categories)
 
-for (yr in years) {
+  obs_vec <- rep(0, length(categories))
+  obs_vec[obs_index] <- 1
 
-  assign(
-    paste0("predict_logit_HH", yr),
-    get(paste0("predict_logit_", yr)) %>%
-      mutate(
-        across(
-          -YEAR,
-          ~ .x * ACS_1year_means$NHH
-        )
+  pred_cdf <- cumsum(as.numeric(probs))
+  obs_cdf  <- cumsum(obs_vec)
+
+  mean((pred_cdf[-length(categories)] -
+          obs_cdf[-length(categories)])^2)
+}
+
+## Function to calculate individual average scores
+
+income_cols <- paste0("Inc", 1:14)
+
+household_rps_table <- function(pred_df) {
+
+  pred_df %>%
+    rowwise() %>%
+    mutate(
+      RPS = calc_rps(
+        obs_cat = IncCat,
+        probs   = c_across(all_of(income_cols)),
+        categories = income_cols
       )
-  )
-  
-  assign(
-    paste0("predict_mlogit_HH", yr),
-    get(paste0("predict_mlogit_", yr)) %>%
-      mutate(
-        across(
-          -YEAR,
-          ~ .x * ACS_1year_means$NHH
-        )
-      )
-  )
+    ) %>%
+    ungroup() %>%
+    group_by(model) %>%
+    summarise(
+      Mean_RPS = mean(RPS, na.rm = TRUE),
+      Weighted_Mean_RPS = weighted.mean(RPS, HHWT, na.rm = TRUE),
+      N = n(),
+      .groups = "drop"
+    ) %>%
+    arrange(Mean_RPS)
+}
 
-  assign(
-    paste0("predict_bespoke_HH", yr),
-    get(paste0("predict_bespoke_", yr)) %>%
-      mutate(
-        across(
-          -YEAR,
-          ~ .x * ACS_1year_means$NHH
-        )
-      )
-  ) 
-  
-  assign(
-    paste0("predict_ppo_HH", yr),
-    get(paste0("predict_ppo_", yr)) %>%
-      mutate(
-        across(
-          -YEAR,
-          ~ .x * ACS_1year_means$NHH
-        )
-      )
-  )  
+base_hh_rps <- household_rps_table(base_pred)
+alt_hh_rps  <- household_rps_table(alt_pred)
+
+base_hh_rps
+
+alt_hh_rps
+
+
+distribution_metrics <- function(pred_df) {
+
+  income_cols <- paste0("Inc", 1:14)
+
+  map_dfr(unique(pred_df$model), function(this_model) {
+
+    dat <- pred_df %>%
+      filter(model == this_model)
+
+    total_wt <- sum(dat$HHWT)
+
+    # weighted predicted shares
+    pred_dist <- map_dbl(income_cols, function(col) {
+      weighted.mean(dat[[col]], dat$HHWT)
+    })
+
+    # weighted observed shares
+    obs_dist <- map_dbl(income_cols, function(cat) {
+
+      sum(dat$HHWT * (dat$IncCat == cat)) /
+        total_wt
+    })
+
+    rmse <- sqrt(mean((pred_dist - obs_dist)^2))
+
+    pred_cdf <- cumsum(pred_dist)
+    obs_cdf  <- cumsum(obs_dist)
+
+    rps_dist <- mean(
+      (pred_cdf[-length(pred_cdf)] -
+         obs_cdf[-length(obs_cdf)])^2
+    )
+
+    tibble(
+      model = this_model,
+      Distribution_RPS = rps_dist,
+      Distribution_RMSE = rmse
+    )
+
+  }) %>%
+    arrange(Distribution_RPS)
 }
 
 
+
+base_dist_metrics <- distribution_metrics(base_pred)
+alt_dist_metrics  <- distribution_metrics(alt_pred)
+
+base_dist_metrics
+alt_dist_metrics
+
 ```
+
+## Calculate the RMSE of the mean predictions 
+```{r}
+
+
+
+years  <- c(2019,2024)
+models <- c("logit", "mlogit", "ppo", "bespoke")
+
+model_list <- list()
+
+## double loop across all models and all year
+for (yr in years) {
+  for (mdl in models) {
+    
+# creates a model x year list contain all input files all in wide format
+# also adds a model year and a model name column to each data frame
+    
+    model_list[[paste0(mdl, "_", yr)]] <-
+      get(paste0("predict_", mdl, "_HH", yr)) %>%
+      mutate(
+        model = mdl,
+        model_year = yr
+      )
+  }
+}
+
+# binds all the wide data frames together
+all_models <- bind_rows(model_list)
+
+#pivots them into a long data frame for regressions 
+all_models_long <-pivot_longer(
+  data = all_models,
+  cols = Inc1:Inc14,
+  names_to = "IncCat",
+  values_to = "predicted_HH"
+)
+
+# turns the observed distribution of HH data into a long data-frame
+observed_long <- pivot_longer(
+  data = ACS_1year_dis,
+  cols = Inc1:Inc14,
+  names_to = "IncCat",
+  values_to = "observed_HH"
+)
+
+# joins the observed data to the predicted
+joined_models <- all_models_long %>% right_join(observed_long, by=c("IncCat", "YEAR"))
+
+#restoring ordered factor nature to the ordered factor variable
+joined_models$IncCat <- ordered(joined_models$IncCat, levels = paste0("Inc", 1:14))
+
+
+#create a function to compare models
+
+constant_distirbution <- joined_models%>%
+  select(-predicted_HH)
+
+constant_predict <- observed_long %>%
+  filter(YEAR==2019) %>%
+  rename(predicted_HH = observed_HH) %>%
+  select(-YEAR)
+  
+
+constant_dis <-constant_distirbution %>% right_join(constant_predict, by=c("IncCat"))
+
+ 
+
+inputs_models <- list(
+  baseline = joined_models,
+  alternative = joined_models_alt,
+  constant_dis = constant_dis
+)
+
+
+model_RMSE_gen <- function(inputs) {
+
+  purrr::imap_dfr(
+    inputs,
+    function(df, dataset_name) {
+
+      df %>%
+        filter(model_year != YEAR) %>%
+        mutate(
+          sq_error = (predicted_HH - observed_HH)^2
+        ) %>%
+        group_by(model) %>%
+        summarise(
+          mean_sq_error = mean(sq_error, na.rm = TRUE),
+          .groups = "drop"
+        ) %>%
+        mutate(
+          RMSE = sqrt(mean_sq_error),
+          dataset = dataset_name
+        ) %>%
+        select(
+          dataset,
+          model,
+          RMSE
+        )
+
+    }
+  ) %>%
+    rename(Model = model)
+}
+
+
+# Joined_models_OOS <- joined_models%>%
+#   filter_out(model_year==YEAR) %>%
+#   group_by(model, IncCat) %>%
+#   summarise(predicted_HH = mean(predicted_HH),
+#             observed_HH = mean(observed_HH))
+#  
+# 
+#  #Root mean squared error calculation 
+#  joined_models_RMSE <- joined_models %>%
+#    mutate(sq_error = (predicted_HH - observed_HH)^2) %>%
+#    filter_out(model_year==YEAR) %>%
+#    group_by(model) %>%
+#    summarise(mean_sq_error= mean(sq_error)) %>%
+#    mutate(RMSE = sqrt(mean_sq_error)) %>%
+#    select(model, RMSE) %>%
+#    rename(Model = model)
+ 
+ rmse_results <- model_RMSE_gen(inputs_models)
+ 
+ datasummary_df(rmse_results)
+```
+# bar graphs
+```{r}
+
+
+ggplot(joined_models_alt %>% filter(model == "logit"),
+       aes(x = IncCat)) +
+
+  geom_col(aes(y = predicted_HH),
+           fill = "steelblue",
+           alpha = 0.7) +
+
+  geom_line(aes(y = observed_HH,
+                group = 1),
+            color = "red",
+            linewidth = 1.2) +
+
+  geom_point(aes(y = observed_HH),
+             color = "red",
+             size = 3) +
+
+  labs(
+    x = "Income Category",
+    y = "Households",
+    title = "Predicted vs Observed Households (Logit)"
+  ) +
+
+  theme_minimal()
+
+
+ggplot(joined_models_alt,
+       aes(x = IncCat)) +
+
+  geom_col(aes(y = predicted_HH,
+               fill = model),
+           position = position_dodge(width = 0.9)) +
+
+  geom_line(aes(y = observed_HH,
+                group = 1),
+            color = "black",
+            linewidth = 1.2) +
+
+  geom_point(aes(y = observed_HH),
+             color = "black",
+             size = 2.5) +
+
+  labs(
+    x = "Income Category",
+    y = "Households",
+    title = "Observed vs Predicted Households by Model"
+  ) +
+
+  theme_minimal()
+
+```
+
 
 ## Run chi squared tests on the distributions 
 
