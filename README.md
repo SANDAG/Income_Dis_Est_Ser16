@@ -173,7 +173,7 @@ Completed:
 - [X] Export the predicted mean and individual level probabilities as Rds files for model selection in workbook 06. 
 
 Remaining
-- [] Export the run baseline and alternative formula tied to the predictions for later documentation in workbook 06.
+- [ ] Export the run baseline and alternative formula tied to the predictions for later documentation in workbook 06.
 
 ### Phase 6 - Model Comparisons and Selection of Final Model 
 
@@ -219,9 +219,9 @@ Completed:
 - [X] Append all predictions into a single dataframe.
    
 Remaining:
-- [] Utilize the fitdistrplus package to find the best fit distribution (Gamma, Lognormal, Weibull).
-- [] Once the distribution is selected, for each year, calculate the relevant parameters (scale, scope, etc) for each of the predicted years.
-- [] Create a new dataframe that is a reformat of the previous dataframe in line with the E&F preferred format, then export it as a CSV. 
+- [ ] Utilize the fitdistrplus package to find the best fit distribution (Gamma, Lognormal, Weibull).
+- [ ] Once the distribution is selected, for each year, calculate the relevant parameters (scale, scope, etc) for each of the predicted years.
+- [ ] Create a new dataframe that is a reformat of the previous dataframe in line with the E&F preferred format, then export it as a CSV. 
 
  
 ## 4. Standard Workflow for Each Processing Stage
