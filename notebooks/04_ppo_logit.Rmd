@@ -5,10 +5,10 @@ date: "2026-11-19"
 output: html_document
 knit: (function(input, ...) {
     cfg <- yaml::read_yaml("../config/local.yml");
-    dir.create(cfg$paths$output_PDF_dir, showWarnings = FALSE, recursive = TRUE);
+    dir.create(cfg$paths$output_reports_dir, showWarnings = FALSE, recursive = TRUE);
     rmarkdown::render(
       input,
-      output_dir = cfg$paths$output_PDF_dir,
+      output_dir = cfg$paths$output_reports_dir,
       output_file = cfg$Reports$ppo_report,
       intermediates_dir = tempdir(),
       envir = globalenv()

@@ -1,0 +1,937 @@
+---
+title: "07_final_dataset"
+output: html_document
+date: "2026-12-04"
+params:
+  years: [2019, 2022, 2024]
+  reg_years: [2019, 2024]
+  forecast_years: [2025, 2029, 2032, 2035, 2040, 2050, 2060, 2070]
+  model_year: [2024]
+  
+  x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
+  ppo_specs: "FALSE ~ 1 + LF + ChildPresent + SeniorPresent"
+  cut_points:
+    value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, 300000, 500000, 700000, 900000, Inf)
+  ef_cut_points:
+    value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, Inf)
+knit: (function(input, ...) {
+    cfg <- yaml::read_yaml("../config/local.yml");
+    dir.create(cfg$paths$output_reports_dir, showWarnings = FALSE, recursive = TRUE);
+    rmarkdown::render(
+      input,
+      output_dir = cfg$paths$output_reports_dir,
+      output_file = cfg$Reports$final_report,
+      intermediates_dir = tempdir(),
+      envir = globalenv()
+    )
+  })
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+# load libraries
+library("dplyr") # data cleaning and handling
+library("modelsummary") # outputting results where needed
+library(tidyr) 
+library(broom)
+# library(purrr)
+library(srvyr) # used for logit regressions with complex survey designs
+library(svyVGAM) # used for PPO regressions with complex survey designs 
+library(ggplot2)
+library(equatiomatic)
+library(MASS)
+
+# Parameters
+
+x_vector <- params$x_vector
+
+cut_points <- params$cut_points
+
+ef_cut_points <- params$ef_cut_points
+
+ppo_specs <- as.formula(params$ppo_specs)
+
+## years are your years of data, reg_years are the years you are running the models for
+
+years <- params$years
+reg_years <- params$reg_years
+forecast_years <- params$forecast_years
+model_year <- params$model_year
+
+model_formula <- as.formula(
+  paste("IncCat ~", x_vector)
+)
+
+#filepaths
+
+# Load project configuration
+source(here::here("R", "load_config.R"))
+cfg <- load_config()
+
+input_means <- file.path(
+  cfg$paths$output_dir,
+  cfg$IPUMS$output_file_ACS_1year_means
+)
+
+# File lists from config
+data_files <- list(
+  `2019` = cfg$IPUMS$output_file_2019_1year,
+  `2022` = cfg$IPUMS$output_file_2022_1year,
+  `2024` = cfg$IPUMS$output_file_2024_1year
+)
+
+
+# Construct input file paths in a loop
+for (yr in years) {
+
+  assign(
+    paste0("input_", yr),
+    file.path(
+      cfg$paths$output_dir,
+      data_files[[as.character(yr)]]
+    )
+  )
+}
+
+
+
+
+```
+
+The purpose is of this document is to take the model selected under 06 model selection
+re-run it on the preferred set of data, update the IPUMS data with REMI, and recalculate
+the coefficients to produce a final estimate for each year.
+
+```{r load_data, echo=FALSE, include=FALSE}
+
+# need the 2024 data in theory I would load the means here, I will just load the means table and repeat for now
+ACS_all <- bind_rows(
+  lapply(years, function(yr) {
+    read.csv(get(paste0("input_", yr))) %>%
+      mutate(YEAR = yr)
+  })
+)
+
+
+# Load the means and distribution data which covers all years
+ACS_means <-read.csv(file.path(input_means))
+
+# this is just a placeholder, the actual EF data should go here when it has been pulled
+#if this has not been updated from duplicating existing means DO NOT use it as final
+n <- 3
+EF_Estimates <- bind_rows(replicate(n, ACS_means, simplify = FALSE))
+
+EF_Estimates <- EF_Estimates %>% 
+  mutate(YEAR =  rep(forecast_years, length.out = n())) %>%
+  filter (! duplicated(YEAR))
+
+print("The estimated means (currently a placeholder")
+print(EF_Estimates)
+
+## Remi data
+#again a placeholder not the real data
+
+REMI_data <- data.frame(
+  YEAR = forecast_years,
+  inc_growth = c(0.0210, 0.0209, 0.0200, 0.0197, 0.0194, 0.0185, 0.0176, 0.0176)
+)
+
+print("The REMI real income grown (reused from series 15")
+print(REMI_data)
+
+```
+
+ 
+The current formula is:
+
+```{r formulextractor, echo=FALSE, include=FALSE}
+
+
+#The whole purpose of this block is to quikcly run and extract a model for equatiomatic so that it is automatically updated when formula is
+
+# Automatically create matching toy data
+set.seed(42)
+vars <- all.vars(model_formula)
+n <- 200
+
+toy_data <- as.data.frame(
+  setNames(
+    replicate(length(vars) - 1, rnorm(n), simplify = FALSE),
+    vars[-1]
+  )
+)
+
+inc_levels <- paste0("Inc", 1:14)
+toy_data$IncCat <- ordered(
+  sample(inc_levels, n, replace = TRUE),
+  levels = inc_levels
+)
+
+# Fit the proxy ordinal model and display the equation
+proxy_fit <- polr(model_formula, data = toy_data, Hess = TRUE)
+extract_eq(proxy_fit)
+
+ 
+
+```
+
+
+$$
+`r eq__(proxy_fit)`
+$$ 
+
+
+The following function takes in the following information:
+
+<ol>
+ <li> data: the input ACS data
+ <li> model_year: the year of the data it should train on (if there are multiple)
+ <li> forecast_years: the years we plan to forecast
+ <li> remi: the vector of predicted real income growth
+ <li> cut_points: where we cut income categories, starting at zero ending at Inf
+ <li> ppo_formula: The formula for the PPO model 
+ <li> ppo_spects: details which variables should be allowed to vary by income category
+</ol>
+
+All of this is defined in the document preamble except the acs data and remi information which should be stored as a separate csvs and loaded in during the 
+second block of code.  For each forecast year the function:
+
+<ol>
+ <li> Takes the input data and multiplies the 2022 real income by the remi growth factor (1+remi) which has already been compounded.
+ <li> Recalculates the new income category for each household based on the existing cut points.
+ <li> Applies the IPUMS survey weights to the new data.
+ <li> Re-runs the PPO model sequentially saving the new coefficients in a data-frame
+</ol>
+
+
+```{r model_run, echo=FALSE, include=TRUE}
+
+## function will take in IPUMS, estimate means data, and remi data and
+# run the preferred model
+# recover a vector if coefficients 
+ 
+
+calc_coef <- function(
+  data,
+  model_year,
+  forecast_years,
+  remi,
+  cut_points,
+  ppo_formula,
+  ppo_specs
+) {
+
+  ACS_data <- data %>%
+    dplyr::filter(YEAR == model_year) %>%
+    dplyr::select(-IncCat)
+
+ results <- lapply(forecast_years, function(forecast_year) {
+
+  remi_data <- remi %>%
+    dplyr::filter(YEAR == forecast_year)
+
+  
+growth_factor <- remi_data$inc_growth[1]
+
+ACS_forecast <- ACS_data
+
+if (forecast_year != model_year) {
+  ACS_forecast <- ACS_forecast %>%
+    dplyr::mutate(
+      ADJ_HHINCOME = ADJ_HHINCOME * (1 + growth_factor)
+    )
+}
+
+  # add a new IncCat variable
+  
+  incrementing_labels <- paste0(
+    "Inc",
+    seq_len(length(cut_points) - 1)
+  )
+
+  ACS_forecast   <- ACS_forecast   %>%
+    dplyr::mutate(
+      IncCat = cut(
+        ADJ_HHINCOME,
+        breaks = cut_points,
+        labels = incrementing_labels,
+        right = FALSE,
+        ordered_result = TRUE
+      )
+    )
+  
+  Weighted_IPUMS <- as_survey(
+    ACS_forecast,
+    id = CLUSTER,
+    weights = HHWT,
+    strata = STRATA,
+    nest = TRUE,
+    center = TRUE,
+    scale = FALSE
+  )
+  
+  # ==================================================
+  # PPO Model
+  # ==================================================
+
+     ppo_formula <- model_formula
+
+    ppo_model <- svy_vglm(
+      formula = ppo_formula,
+      family = cumulative(
+        link = "logitlink",
+        parallel = ppo_specs 
+      ),
+      design = Weighted_IPUMS
+    )
+  
+  ppo_model
+  
+ 
+
+})
+
+
+names(results) <- forecast_years
+results
+
+}
+
+ppo_models <- calc_coef(
+  data = ACS_all,
+  model_year = model_year,
+  forecast_years = forecast_years,
+  remi = REMI_data,
+  ppo_specs = ppo_specs,
+  cut_points = cut_points
+)
+ 
+
+#modelsummary(ppo_models$`2025`, stars=TRUE)
+
+
+
+```
+
+
+This next block of code takes the foretasted means from EF and predicted the probability for each income category from them.  Specifically it takes the predicted 
+
+```{r predictions_at_means, echo=FALSE}
+
+predict_ppo <- function(
+  models,
+  means,
+  forecast_years
+) {
+
+  predictions <- bind_rows(
+    lapply(forecast_years, function(forecast_year) {
+
+      ppo_model <- models[[as.character(forecast_year)]]
+
+      mean_data <- means %>%
+        dplyr::filter(YEAR == forecast_year)
+
+      pred <- predict(
+        ppo_model,
+        newdata = mean_data,
+        type = "response"
+      )
+
+      as_tibble(pred) %>%
+        dplyr::mutate(
+          forecast_year = forecast_year,
+          .before = 1
+        )
+
+    })
+  )
+
+  predictions
+}
+
+Predicted_HH <- predict_ppo(
+  models = ppo_models,
+  means = EF_Estimates,
+  forecast_years = forecast_years
+)
+
+row_check <- Predicted_HH %>%
+  dplyr::mutate(
+    prob_sum = rowSums(across(starts_with("Inc")))
+  ) %>%
+  dplyr::select(forecast_year, prob_sum)
+  
+
+row_check
+
+```
+
+
+```{r distribtion_fit}
+
+## now I need to fit distributions to each of the predicted HH
+
+ 
+
+get_fitted_probs <- function(
+  distribution,
+  par1,
+  par2,
+  par3 = NA,
+  cut_points
+) {
+
+  switch(
+
+    distribution,
+
+    gamma =
+      diff(
+        pgamma(
+          cut_points,
+          shape = par1,
+          scale = par2
+        )
+      ),
+
+    lnorm =
+      diff(
+        plnorm(
+          cut_points,
+          meanlog = par1,
+          sdlog = par2
+        )
+      ),
+
+    weibull =
+      diff(
+        pweibull(
+          cut_points,
+          shape = par1,
+          scale = par2
+        )
+      ),
+
+    dagum =
+      diff(
+        (1 + (cut_points / par2)^(-par1))^(-par3)
+      ),
+
+    singh_maddala =
+      diff(
+        1 -
+          (1 + (cut_points / par2)^par1)^(-par3)
+      )
+
+  )
+
+}
+
+
+## ============================================================
+## Fit candidate distributions to grouped probabilities
+## ============================================================
+
+fit_binned_dist <- function(
+  probs,
+  cut_points,
+  dist = c(
+    "gamma",
+    "lnorm",
+    "weibull",
+    "dagum",
+    "singh_maddala"
+  ),
+  low_bins = 1,
+  high_bins = 12:14
+) {
+
+  dist <- match.arg(dist)
+
+  if (max(low_bins) > length(probs)) {
+    stop("low_bins exceeds number of categories")
+  }
+
+  if (max(high_bins) > length(probs)) {
+    stop("high_bins exceeds number of categories")
+  }
+
+  ## Objective function minimized by optim()
+  objective <- function(par) {
+
+    if (any(par <= 0)) {
+      return(1e20)
+    }
+
+    fitted_probs <- get_fitted_probs(
+      distribution = dist,
+      par1 = par[1],
+      par2 = par[2],
+      par3 = ifelse(length(par) >= 3, par[3], NA),
+      cut_points = cut_points
+    )
+
+    if (length(fitted_probs) != length(probs)) {
+      return(1e20)
+    }
+
+    sum((probs - fitted_probs)^2)
+
+  }
+
+  ## Starting values
+  start <- switch(
+
+    dist,
+
+    gamma = c(
+      2,
+      50000
+    ),
+
+    lnorm = c(
+      log(70000),
+      1
+    ),
+
+    weibull = c(
+      2,
+      70000
+    ),
+
+    dagum = c(
+      2,
+      70000,
+      2
+    ),
+
+    singh_maddala = c(
+      2,
+      70000,
+      2
+    )
+
+  )
+
+  ## Fit distribution
+  fit <- optim(
+    par = start,
+    fn = objective,
+    method = "L-BFGS-B",
+    lower = rep(
+      1e-6,
+      length(start)
+    )
+  )
+fit$message
+  ## Calculate fitted probabilities using optimized parameters
+  fitted_probs_opt <- get_fitted_probs(
+    distribution = dist,
+    par1 = fit$par[1],
+    par2 = fit$par[2],
+    par3 = ifelse(length(fit$par) >= 3, fit$par[3], NA),
+    cut_points = cut_points
+  )
+
+  ## Tail goodness-of-fit metrics
+
+  low_tail_sse <- sum(
+    (probs[low_bins] -
+       fitted_probs_opt[low_bins])^2
+  )
+
+  low_tail_rmse <- sqrt(
+    mean(
+      (probs[low_bins] -
+         fitted_probs_opt[low_bins])^2
+    )
+  )
+
+  high_tail_sse <- sum(
+    (probs[high_bins] -
+       fitted_probs_opt[high_bins])^2
+  )
+
+  high_tail_rmse <- sqrt(
+    mean(
+      (probs[high_bins] -
+         fitted_probs_opt[high_bins])^2
+    )
+  )
+
+  ## Return results
+
+  tibble(
+
+    distribution = dist,
+
+    
+    par1 = fit$par[1],
+    par2 = fit$par[2],
+    par3 = ifelse(
+      length(fit$par) == 3,
+      fit$par[3],
+      NA
+    ),
+
+    SSE = fit$value,
+
+    RMSE = sqrt(
+      fit$value / length(probs)
+    ),
+
+    low_tail_sse = low_tail_sse,
+    low_tail_rmse = low_tail_rmse,
+
+    high_tail_sse = high_tail_sse,
+    high_tail_rmse = high_tail_rmse,
+
+    median = switch(
+
+      dist,
+
+      gamma =
+        qgamma(
+          0.5,
+          shape = fit$par[1],
+          scale = fit$par[2]
+        ),
+
+      lnorm =
+        qlnorm(
+          0.5,
+          meanlog = fit$par[1],
+          sdlog = fit$par[2]
+        ),
+
+      weibull =
+        qweibull(
+          0.5,
+          shape = fit$par[1],
+          scale = fit$par[2]
+        ),
+
+      dagum =
+        fit$par[2] *
+        (2^(1 / fit$par[3]) - 1)^(-1 / fit$par[1]),
+
+      singh_maddala =
+        fit$par[2] *
+        (2^(1 / fit$par[3]) - 1)^(1 / fit$par[1])
+
+    ),
+    convergence = fit$convergence,
+    message = fit$message
+
+
+  )
+
+}
+
+
+## ============================================================
+## Fit all distributions for all forecast years
+## ============================================================
+
+all_fits <- bind_rows(
+
+  lapply(
+    seq_len(nrow(Predicted_HH)),
+    function(i) {
+
+      forecast_year <- Predicted_HH$forecast_year[i]
+
+      probs <- Predicted_HH[i, ] %>%
+        dplyr::select(
+          matches("^Inc[0-9]+$")
+        ) %>%
+        unlist(use.names = FALSE) %>%
+        as.numeric()
+
+      bind_rows(
+
+        fit_binned_dist(
+          probs,
+          cut_points,
+          "gamma"
+        ),
+
+        fit_binned_dist(
+          probs,
+          cut_points,
+          "lnorm"
+        ),
+
+        fit_binned_dist(
+          probs,
+          cut_points,
+          "weibull"
+        ),
+
+        fit_binned_dist(
+          probs,
+          cut_points,
+          "dagum"
+        ),
+
+        fit_binned_dist(
+          probs,
+          cut_points,
+          "singh_maddala"
+        )
+
+      ) %>%
+        mutate(
+          forecast_year = forecast_year,
+          .before = 1
+        )
+
+    }
+
+  )
+
+)
+
+table(all_fits$convergence)
+
+
+
+
+```
+
+
+```{r}
+## Now check the fit at the tails
+
+# visual inspection
+plot_distribution_fit <- function(
+  distribution,
+  all_fits,
+  predicted_hh,
+  cut_points
+) {
+
+  plot_df <- bind_rows(
+
+    lapply(
+      sort(unique(predicted_hh$forecast_year)),
+      function(year) {
+
+        fit_row <- all_fits %>%
+          filter(
+            forecast_year == year,
+            distribution == !!distribution
+          )
+
+        observed <- predicted_hh %>%
+          filter(forecast_year == year) %>%
+          tidyr::pivot_longer(
+            cols = starts_with("Inc"),
+            names_to = "IncCat",
+            values_to = "observed"
+          ) %>%
+          mutate(
+            IncCat = factor(
+              IncCat,
+              levels = paste0("Inc", 1:14),
+              ordered = TRUE
+            )
+          )
+
+        fitted <- get_fitted_probs(
+          distribution = distribution,
+          par1 = fit_row$par1,
+          par2 = fit_row$par2,
+          par3 = fit_row$par3,
+          cut_points = cut_points
+        )
+
+        observed %>%
+          mutate(
+            fitted = fitted
+          )
+      }
+    )
+
+  )
+
+  ggplot(
+    plot_df,
+    aes(x = IncCat)
+  ) +
+
+    geom_col(
+      aes(y = observed),
+      fill = "grey70"
+    ) +
+
+    geom_line(
+      aes(
+        y = fitted,
+        group = 1
+      ),
+      colour = "red",
+      linewidth = 1
+    ) +
+
+    geom_point(
+      aes(y = fitted),
+      colour = "red",
+      size = 2
+    ) +
+
+    facet_wrap(
+      ~ forecast_year
+    ) +
+
+    labs(
+      title = paste(
+        "Observed vs",
+        distribution,
+        "Distribution"
+      ),
+      x = "Income Category",
+      y = "Probability"
+    ) +
+
+    theme_minimal()
+}
+
+plot_distribution_fit(
+  "gamma",
+  all_fits,
+  Predicted_HH,
+  cut_points
+)
+
+
+plot_distribution_fit(
+  "lnorm",
+  all_fits,
+  Predicted_HH,
+  cut_points
+)
+
+plot_distribution_fit(
+  "gamma",
+  all_fits,
+  Predicted_HH,
+  cut_points
+)
+
+
+
+```
+
+```{r}
+## Reshape the data for EF
+
+prefered_dis <- "gamma"
+
+bounds_lookup <- tibble(
+  IncCat = paste0("Inc", seq_len(length(cut_points) - 1)),
+  LowerBound = cut_points[-length(cut_points)],
+  UpperBound = cut_points[-1]
+)
+
+Predicted_HH_long <- Predicted_HH %>%
+  pivot_longer(
+    !forecast_year,
+    names_to = "IncCat",
+    values_to = "value"
+  ) %>%
+  left_join(
+    bounds_lookup,
+    by = "IncCat"
+  )
+
+new_labels <- paste0(
+  "Inc",
+  seq_len(length(ef_cut_points) - 1)
+)
+
+
+EF_bounds <- tibble(
+  EFIncCat = factor(
+    new_labels,
+    levels = new_labels,
+    ordered = TRUE
+  ),
+  LowerBound = ef_cut_points[-length(ef_cut_points)],
+  UpperBound = ef_cut_points[-1]
+)
+
+EF_HHIncome <- Predicted_HH_long %>%
+  mutate(
+    EFIncCat = cut(
+      LowerBound,
+      breaks = ef_cut_points,
+      labels = new_labels,
+      right = FALSE,
+      ordered_result = TRUE
+    )
+  ) %>%
+  group_by(
+    forecast_year,
+    EFIncCat
+  ) %>%
+  summarise(
+    value = sum(value),
+    .groups = "drop"
+  ) %>%
+  left_join(
+    EF_bounds,
+    by = "EFIncCat"
+  ) %>%
+  mutate( metric = case_when(UpperBound==15000 ~ paste0("Income Category - Less than $",format(UpperBound, scientific = FALSE, big.mark = ",", trim = TRUE)),
+                             LowerBound>=15000 & UpperBound<=200000 ~ paste0("Income Category - $",format(LowerBound, scientific = FALSE, big.mark = ",", trim = TRUE)," to $",format(UpperBound, scientific = FALSE, big.mark = ",", trim = TRUE)),
+                             LowerBound>=200000 ~ paste0("Income Category - $",format(LowerBound, scientific = FALSE, big.mark = ",", trim = TRUE), " or more"))) %>%
+  dplyr::rename(year = forecast_year) %>%
+  dplyr::select(year, metric, value)
+
+
+# now to create a new DF with each years median income based on the preferred distribution 
+
+forecast_median_income <- all_fits %>%
+  dplyr::rename(year = forecast_year, median_income = median) %>%
+  dplyr::filter(distribution == prefered_dis) %>%
+  dplyr::select(year, median_income)
+  
+
+```
+
+
+```{r}
+
+# export the final estimates to CSV
+
+
+  file_ef_hh_inc <- file.path(
+    cfg$paths$output_dir,
+    cfg$Final$ef_hh_income_dis
+  )
+
+  file_median_inc <- file.path(
+    cfg$paths$output_dir,
+    cfg$Final$median_hh_income
+  ) 
+
+ # save the CSV file
+  write.csv(
+    EF_HHIncome,
+    file_ef_hh_inc
+  )
+
+ # save the CSV file
+  write.csv(
+    forecast_median_income,
+    file_median_inc
+  )
+
+
+
+
+```
+

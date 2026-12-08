@@ -5,6 +5,7 @@ date: "2026-11-24"
 params:
   years: ["2019", "2022", "2024"]
   reg_years: ["2019", "2024"]
+  model_year: ["2024"]
   
   x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
   ppo_specs: !r list(
@@ -63,7 +64,7 @@ library(ggplot2)
 
 x_vector <- params$x_vector
 
-x_alt <- ("HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+HHSize*ChildPresent") 
+x_alt <- params$x_vector_alt
 
 
 
@@ -74,7 +75,7 @@ ppo_specs_alt <- params$ppo_specs_alt
 
 years <- params$years
 reg_years <- params$reg_years
- 
+model_year <- params$model_year 
 
 formula <- as.formula(
   paste("IncCat ~", x_vector)
@@ -93,7 +94,7 @@ cfg <- load_config()
 
 input_means <- file.path(
   cfg$paths$output_dir,
-  cfg$IPUMS$outout_file_ACS_1year_means
+  cfg$IPUMS$output_file_ACS_1year_means
 )
 
 input_dis <- file.path(
