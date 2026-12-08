@@ -173,7 +173,7 @@ Completed:
 - [X] Export the predicted mean and individual level probabilities as Rds files for model selection in workbook 06. 
 
 Remaining
-- [] Export the run baseline and alternative formula tied to the predictions for later documentation in workbook 06.
+- [ ] Export the run baseline and alternative formula tied to the predictions for later documentation in workbook 06.
 
 ### Phase 6 - Model Comparisons and Selection of Final Model 
 
@@ -210,18 +210,18 @@ Planned notebook: `notebooks/05_reproduction.Rmd`
 Expected output: `s16_model.xlsx` (unclear about Estimates and Forecasts prefered output file type)
 
 Completed:
-
+- [X] Load IPUMS csv data.
+- [X] Parameterize model selection at the top of the document.
+- [X] Create a function that calculates the preferred model predicted probabilities, takes in the REMI coefficents, predicted mean data, and IPUMS data.
+- [X] Have the function apply REMI income growth to the underlying IPUMS data, update the complex survey device,  and then recalculate income catagories.
+- [X] Have the function recalculate the coefficients for each predicted year.
+- [X] Drop the new IPUMS data to save working memory.
+- [X] Append all predictions into a single dataframe.
+   
 Remaining:
-- [] Load IPUMS csv data.
-- [] Parameterize model selection at the top of the document.
-- [] Create a function that calculates the preferred model predicted probabilities, takes in the REMI coefficents, predicted mean data, and IPUMS data.
-- [] Have the function apply REMI income growth to the underlying IPUMS data, update the complex survey device,  and then recalculate income catagories.
-- [] Have the function recalculate the coefficients for each predicted year.
-- [] Drop the new IPUMS data to save working memory.
-- [] Append all predictions into a single dataframe.
-- [] Utilize the fitdistrplus package to find the best fit distribution (Gamma, Lognormal, Weibull).
-- [] Once the distribution is selected, for each year, calculate the relevant parameters (scale, scope, etc) for each of the predicted years.
-- [] Create a new dataframe that is a reformat of the previous dataframe in line with the E&F preferred format, then export it as a CSV. 
+- [ ] Utilize the fitdistrplus package to find the best fit distribution (Gamma, Lognormal, Weibull).
+- [ ] Once the distribution is selected, for each year, calculate the relevant parameters (scale, scope, etc) for each of the predicted years.
+- [ ] Create a new dataframe that is a reformat of the previous dataframe in line with the E&F preferred format, then export it as a CSV. 
 
  
 ## 4. Standard Workflow for Each Processing Stage
