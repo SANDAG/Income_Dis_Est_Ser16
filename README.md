@@ -2,16 +2,16 @@
 
 ## 1. Project Objective 
 
-This repository prepares Estimates of the distribution of household level incomes in the San Diego region for the Series 16 Report.  Specifically, it produces predictions of the number of households in each of 14 income brackets that are then aggregated into 5 brackets for the purpose of simulation by Forecasts and Estimates.  
+This repository prepares Estimates of the distribution of household level incomes in the San Diego region for the Series 16 Report.  Specifically, it produces predictions prediction of the probability that the forecasted mean household belongs to one of 14 income brackets.  From these predicted probabilities, we then find a best fit distribution (gamma, log normal, Weibull, Dagum, Singh-Maddala) and iterate over parameters to identify the best goodness of fit.   That distribution is then used to calculate forecasted median income.   Finally, the probabilities are then aggregated into 10 brackets for the purpose of simulation by Forecasts and Estimates.    
 
-The repository contains a collection of R Markdown workbooks, design to create a reproducible data-processing workflow that can be easily replicated for future forecasts.  Another goal is to test the predictive power of previous estimations by using a using a Chi-squared goodness of fit test. 
- 
+The repository contains a collection of R Markdown workbooks, design to create a reproducible data-processing workflow that can be easily replicated for future forecasts.  The final output is largely taken care of in workbook `07_final_dataset.Rmd` however the preceding workbooks are essential to clean data and document which one of several related limited dependent variable models has the most predictive power. 
 
 **Development principles:**
 
 - Process each dataset independently before combining datasets.
 - Use shared configuration files for input/output directories; avoid hardcoded local paths and `setwd()`.
-- Preserve existing analytical methods from previous iterations, document and review methodological changes separately. 
+- Preserve existing analytical methods from previous iterations, document and review methodological changes separately.
+- Parameterize global variables (e.g. year) and place all such parameters in the document preamble.
 - Include data validation checks in every processing notebook.
 - Keep original source data and generated outputs outside Git.
 - Make small, logical commits and use pull requests for review.
@@ -25,13 +25,13 @@ Current and planned structure:
 ```text
 Income_Dis_Est_Ser16/
 ├── notebooks/
-│   ├── 01_ipums.Rmd     # Planned Cleans the IPUMS data produces a usable CSV for future steps. 
-│   ├── 02_full_model.Rmd      # Planned Produces forecasts based on the full model (all variables for all brackets) ideally export results to an excel file automatically. 
-│   ├── 03_bespoke_model.Rmd  # Planned uses the results from the full model and reruns each logit with only statistically significant variables, confirms by comparing F test and R squared
+│   ├── 01_ipums.Rmd     # Cleans the IPUMS data produces a usable CSV for future steps. 
+│   ├── 02_full_model.Rmd      # Produces forecasts based on the full model (all variables for all brackets) ideally export results to an excel file automatically. 
+│   ├── 03_bespoke_model.Rmd  # Reruns the full model and reruns each logit with only statistically significant variables, confirms by comparing F test and R squared
 │   ├── 04_ppo_logit.Rmd     # Planned produces a partial parallel ordered logit. Uses a modified Wald test to determine which variables should use parallel trends. 
 │   ├── 05_alternative_models.Rmd  # Reruns baseline and optional alternative models for eventual model selection. 
 |   ├── 06_model_selection.Rmd # Planned, uses retroactive data to test which model has best predictive power
-│   └── 06_final_dataset.Rmd   # Planned outputs final predicitons for Estimates and Forecasts
+│   └── 07_final_dataset.Rmd   # Planned outputs final predicitons for Estimates and Forecasts
 ├── R/
 │   └── load_config.R
 ├── config/
@@ -52,43 +52,48 @@ Notebooks should document each analytical stage. As processing becomes more comp
 
 ### Phase 1 — IPUMS Socioeconomic Data
 
-**Status: Completed for 1 year ACS, 5 year ACS requires additional handling for inflation adjustment and unique HH Identifiers. Highest-priority new development task.**
+**Status: Completed for 1 year ACS.**
 
 Notebook: `notebooks/01_ipums.Rmd`
 
-Outputs: `IPUMS_HH_2019_ACS1Y.csv` `IPUMS_HH_2022_ACS1Y.csv` `IPUMS_HH_2024_ACS1Y.csv` `IPUMS_HH_2019_ACS5Y.csv`  `IPUMS_HH_2022_ACS5Y.csv` `IPUMS_HH_2024_ACS5Y.csv` 
+Outputs: 
+- `IPUMS_HH_2019_ACS1Y.csv` 1-year household level data for 2019.
+- `IPUMS_HH_2022_ACS1Y.csv` 1-year household level data for 2022.
+- `IPUMS_HH_2024_ACS1Y.csv`  1-year household level data for 2024.
+- `ACS_1year_means.csv` Survey weighted mean values of variables for each of the 1-year ACS datasets.
+-  `ACS_1year_IncDis.csv` Total households per income category for each of the ACS years. 
+
 
 Completed:
 - [X] Load IPUMS metadata and microdata for 1 year ACS.
-- [X] Load IPUMS metadata and microdata for 5 year ACS. 
 - [X] Filter to San Diego County.
 - [X] Construct household level data (Children, Senior, Age).
 - [X] Filter data to head of household level.
-- [X] Adjust incomes to 2022 base year  
-- [X] Create income catagory varriables (Ologit, Mlogit)
-- [X] Create separate binary indicator income category variables
+- [X] Adjust incomes to 2022 base year.
+- [X] Create income catagory varriable.
+- [X] Create separate binary indicator income category variables.
 - [X] Export CSVs and verify successful read-back.
 - [X] Review IPUMS person/household weighting assumptions.
 - [X] Create IPUMS observed averages for 2019, 2022, 2024 for coefficents
 - [X] Create IPUMS observed HH per income bracket for 2019, 2022, 2024
 - [X] Review for any missing values.
+- [X] Compare outputs against the legacy workflow.
       
 Remaining:
 
-- [ ] Include IPUMS/Census correction for rolling nature of ACS data collection 
+- [ ] Parameterize workflow fully for future reuse.
 - [ ] Add basic data-quality checks. (partial)
-- [ ] Compare outputs against the legacy workflow.
 - [ ] Document variable definitions, temporal coverage, and known limitations.
 
 ### Phase 2 — Full model
 
 **Status: Completed but room for improvements in parameterization and automatic checks.**
 
-Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
+Source:  `IPUMS_HH_2019_ACS1Y.csv`, `IPUMS_HH_2022_ACS1Y.csv`, `IPUMS_HH_2024_ACS1Y.csv`,  `ACS_1year_means.csv`
 
-Planned notebook: `notebooks/02_full_model.Rmd`
+Notebook: `notebooks/02_full_model.Rmd`
 
-Expected output: `full_model.xlsx` May also produce a an intermediate file saving the R models for future prediction 
+Output: `f02_logit.html` used for documentation on the outcomes of the individual logit, and multinomial logit models. 
 
 Completed:
 - [X] Load 2019 and 2024 data from csv.
@@ -108,11 +113,11 @@ Remaining:
 
 **Status: Completed but room for improvements in parameterization and automatic checks.**
 
-Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
+Source: `IPUMS_HH_2019_ACS1Y.csv`, `IPUMS_HH_2022_ACS1Y.csv`, `IPUMS_HH_2024_ACS1Y.csv`,  `ACS_1year_means.csv` 
 
-Planned notebook: `notebooks/03_bespoke_model.Rmd`
+Notebook: `notebooks/03_bespoke_model.Rmd`
 
-Expected output: `bespoke_model.xlsx` May also produce a an intermediate file saving the R models for future prediction 
+Output: `03_bespoke.html` used for documentation on the outcomes of the individual logit vs the bespoke model.
 
 Completed
 - [X] Load 2019 and 2024 data from csv.
@@ -134,11 +139,11 @@ Remaining:
 
 **Status: Partially started as old code. Fourth Highest-priority new development task.**
 
-Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
+Source: `IPUMS_HH_2019_ACS1Y.csv`, `IPUMS_HH_2022_ACS1Y.csv`, `IPUMS_HH_2024_ACS1Y.csv`,  `ACS_1year_means.csv`
 
-Planned notebook: `notebooks/04_ppo_logit.Rmd`
+Notebook: `notebooks/04_ppo_logit.Rmd`
 
-Expected output: `ppo_model.xlsx` May also produce a an intermediate file saving the R models for future prediction 
+Output: `04_ppo_logit.html` used for documentation about the PPO model including brant test, cross-tabulation of variables, and final model outputs.
 
 Completed:
 - [X] Load 2019 and 2024 data from csv.
@@ -148,9 +153,10 @@ Completed:
 - [X] Based on visual and Wald test select variables to remain parallel and run the PPO model for each year.
 - [X] After running the PPO models, input ACS mean values for independent variables and output predicted percentages.
 - [X] Export the predicted probabilities in CSV format for use later in the code.
+- [X] Parameterize workflow fully for future reuse.
        
 Remaining:
-- [ ] Parameterize workflow fully for future reuse.
+
 - [ ] Export the predicted probabilities in an excel format.  
 - [ ] Document variable definitions, temporal coverage, and known limitations.
 
@@ -158,11 +164,16 @@ Remaining:
 
 **Status: Complete **
 
-Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
+Source: `IPUMS_HH_2019_ACS1Y.csv`, `IPUMS_HH_2022_ACS1Y.csv`, `IPUMS_HH_2024_ACS1Y.csv`,  `ACS_1year_means.csv`
 
 Planned notebook: `notebooks/05_alternative_models.Rmd`
 
-Expected output: `pred_hh_alt_models_1year.rds` `pred_hh_base_models_1year.rds` `pred_means_alt_models_1year.rds` `pred_means_base_models_1year.rds`  
+Expected output: 
+ - `pred_hh_alt_models_1year.rds` - predicted values for all out of sample households for the alternative model.
+ - `pred_hh_base_models_1year.rds` - predicted values for all out of sample households for the baseline model.
+ - `pred_means_alt_models_1year.rds` predicted values for the mean household for the alternative model.
+ - `pred_means_base_models_1year.rds`  predicted values for the mean household for the baseline model.
+ -  `05_alternative.html` documentation of decision making around inclusion of alternative independent varriables.
        
 Completed:
 - [X] Load IPUMS csv data, means data, and observed distribution data.
@@ -170,20 +181,19 @@ Completed:
 - [X] Create a function that runs all models using the complex survey design and saves the results in a large list object.
 - [X] Create a function that produced out of sample predicted probabilities of income categories for individual households.
 - [X] Create a function that produces out of sample predicted probabilities of income categories for the mean household.
-- [X] Export the predicted mean and individual level probabilities as Rds files for model selection in workbook 06. 
-
-Remaining
-- [ ] Export the run baseline and alternative formula tied to the predictions for later documentation in workbook 06.
+- [X] Export the predicted mean and individual level probabilities as Rds files for model selection in workbook 06.
+- [X] Export the run baseline and alternative formula tied to the predictions for later documentation in workbook 06.
 
 ### Phase 6 - Model Comparisons and Selection of Final Model 
 
 **Status: Completed - some work needs to be done to fully parameterize the code and on hardcoding documentation **
 
-Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
+Source: `pred_hh_alt_models_1year.rds`, `pred_hh_base_models_1year.rds`, `pred_means_alt_models_1year.rds`, `pred_means_base_models_1year.rds`, `ACS_1year_means.csv`, `ACS_1year_IncDis.csv`
 
-Planned notebook: `notebooks/06_model_selection.Rmd`
+Notebook: `notebooks/06_model_selection.Rmd`
 
-Expected output: `model_comparison.pdf`  
+Output: `06_model_selection.html` Documents the relative predictive power of each of the limited dependent variable models with baseline (and optionally alternative) specifications of independent variables to inform final model selection. 
+
 Completed:
 - [X] Load predictions from workbook 05 for the four models (logit, mlogit, bespoke, PPO) for each year, and the alternative specification if any.
 - [X] Create a function to calculate the Ranked Probability Score (RPS) for each of the models based on individual household out of sample predictions. 
@@ -201,13 +211,16 @@ Remaining:
 
 ### Phase 7 Final predicted dataset
 
-**Status: Not started, Second Lowest-priority new development task.**
+**Complete**
 
-Source: Section 3 of `ipums_acs_1year.csv` `ipums_acs_5year.csv`
+Source: `IPUMS_HH_2024_ACS1Y.csv`, `EF_HH_Means.csv`
 
-Planned notebook: `notebooks/05_reproduction.Rmd`
+Notebook: `notebooks/05_reproduction.Rmd`
 
-Expected output: `s16_model.xlsx` (unclear about Estimates and Forecasts prefered output file type)
+Output: 
+- `07_final.html` documents the forecasts, distribution selection, and final formula for the model.
+- `Final/ef_hh_income_dis.csv` contains the percentage of households in each of E&F's 10 income groups. 
+- `Final/median_hh_income.csv` contains the estimates of median HH income for each forecast year.
 
 Completed:
 - [X] Load IPUMS csv data.
@@ -217,13 +230,12 @@ Completed:
 - [X] Have the function recalculate the coefficients for each predicted year.
 - [X] Drop the new IPUMS data to save working memory.
 - [X] Append all predictions into a single dataframe.
-   
-Remaining:
-- [ ] Utilize the fitdistrplus package to find the best fit distribution (Gamma, Lognormal, Weibull).
-- [ ] Once the distribution is selected, for each year, calculate the relevant parameters (scale, scope, etc) for each of the predicted years.
-- [ ] Create a new dataframe that is a reformat of the previous dataframe in line with the E&F preferred format, then export it as a CSV. 
-
- 
+- [X] Iterate over parameter values to find the best fit distibution.
+- [X] Compare distributional fit overall and at the tails with both goodness of fit and visual representations to select preferred distribution.
+- [X] Use the selected distribution to calculate the median income for each forecast year. 
+- [X] Create a new dataframe that is a reformat of the previous dataframe in line with the E&F preferred format, then export it as a CSV.
+- [X] Export a second csv containing the median household income by forecast year.
+    
 ## 4. Standard Workflow for Each Processing Stage
 
 Each new notebook should follow the same organization:
