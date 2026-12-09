@@ -29,8 +29,8 @@ params:
 ## for the Brant test can be run separately to confirm modeling choices for the
 ## PPO model if needed.  Otherwise the workbook outputs finalized models.
 
-# Edit the params section to decide how things will run.  
-# Turn off the alternative sections or the brant test if so diesired 
+# Edit the param section to decide how things will run.  
+# Turn off the alternative sections or the Brant test if so desired 
 # ppo_specs are the specifications for the PPO model.  Specifically because this
 # is FALSE, you include all variables you wish to be parallel and exclude variables
 # you wish to allow to vary by income category.  There is a copy of the Brant
@@ -2144,7 +2144,7 @@ mean_predicitons_base <- predict_means_bundle(
 ```{r}
 
  #clean up the memory regardless of which models were run
-#  rm(list = ls())
+  rm(list = ls())
 
 ```
 

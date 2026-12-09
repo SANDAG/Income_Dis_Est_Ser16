@@ -422,7 +422,7 @@ for (yr in years) {
 # export means
 output_means <- file.path(
   cfg$paths$output_dir,
-  cfg$IPUMS$outout_file_ACS_1year_means
+  cfg$IPUMS$output_file_ACS_1year_means
 )
 
 
