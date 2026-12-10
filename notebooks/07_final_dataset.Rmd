@@ -5,7 +5,7 @@ date: "2026-12-04"
 params:
   years: [2019, 2022, 2024]
   reg_years: [2019, 2024]
-  forecast_years: [2025, 2029, 2032, 2035, 2040, 2050, 2060, 2070]
+  forecast_years: [2025, 2029, 2032, 2035, 2040, 2050, 2060]
   model_year: [2024]
   
   x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
@@ -369,7 +369,7 @@ row_check
 ```
 
 
-```{r distribtion_fit}
+```{r distribtion_fit, echo=FALSE}
 
 ## now I need to fit distributions to each of the predicted HH
 
@@ -702,7 +702,7 @@ table(all_fits$convergence)
 ```
 
 
-```{r}
+```{r graph_fit, echo=FALSE}
 ## Now check the fit at the tails
 
 # visual inspection
@@ -815,7 +815,22 @@ plot_distribution_fit(
 )
 
 plot_distribution_fit(
-  "gamma",
+  "weibull",
+  all_fits,
+  Predicted_HH,
+  cut_points
+)
+
+plot_distribution_fit(
+  "dagum",
+  all_fits,
+  Predicted_HH,
+  cut_points
+)
+
+
+plot_distribution_fit(
+  "singh_maddala",
   all_fits,
   Predicted_HH,
   cut_points
@@ -823,9 +838,10 @@ plot_distribution_fit(
 
 
 
+
 ```
 
-```{r}
+```{r reshape_data, echo=FALSE}
 ## Reshape the data for EF
 
 prefered_dis <- "gamma"
@@ -903,7 +919,7 @@ forecast_median_income <- all_fits %>%
 ```
 
 
-```{r}
+```{r export_estimates, echo=FALSE}
 
 # export the final estimates to CSV
 

@@ -2,6 +2,10 @@
 title: "01_ipums"
 output: html_document
 date: "2026-11-17"
+params:
+  years: [2019, 2022, 2024]
+  cut_points:
+    value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, 300000, 500000, 700000, 900000, Inf)
 ---
 
 ```{r setup}
@@ -12,6 +16,10 @@ library(ipumsr)      # used to read IPUMS extracts
 library(dplyr)       # used for data-cleaning and filtering
 library(tidyverse)  #used to reshape long to wide on some variables
 
+# parameters
+
+cut_points <- params$cut_points
+years <- params$years
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
@@ -52,6 +60,8 @@ stopifnot(file.exists(ipums_2024_5year))
 
 ```
 
+
+
 ```{r}
 
 ipums_files <- list(
@@ -69,7 +79,11 @@ cpi <- c(
 target_cpi <- cpi["2022"]   # all incomes converted to 2022 dollars
 
 
-process_ipums <- function(yr, ipums_file, cpi_value, target_cpi) {
+process_ipums <- function(yr,
+                          ipums_file, 
+                          cpi_value, 
+                          target_cpi,
+                          cut_points) {
 
   ddi <- read_ipums_ddi(ipums_file)
 
@@ -205,13 +219,6 @@ process_ipums <- function(yr, ipums_file, cpi_value, target_cpi) {
         (target_cpi / cpi_value)
     )
 
-  cut_points <- c(
-    0, 15000, 30000, 45000, 60000,
-    75000, 100000, 125000, 150000,
-    200000, 300000, 500000,
-    700000, 900000, Inf
-  )
-
   incrementing_labels <- paste0(
     "Inc",
     seq_len(length(cut_points) - 1)
@@ -270,7 +277,7 @@ data <- data %>%
   data
 }
 
-years <- c(2019, 2022, 2024)
+ 
 
 ACS_list <- lapply(
   years,
@@ -279,7 +286,8 @@ ACS_list <- lapply(
       yr = yr,
       ipums_file = ipums_files[[as.character(yr)]],
       cpi_value = cpi[as.character(yr)],
-      target_cpi = target_cpi
+      target_cpi = target_cpi,
+      cut_points = cut_points
     )
   }
 )
