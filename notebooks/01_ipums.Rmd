@@ -1,127 +1,141 @@
 ---
-title: "01_ipums"
+title: "01_acs_pums_sql"
 output: html_document
 date: "2026-11-17"
+
+params:
+  years: [2019, 2022, 2024]
+  target_year: 2022
+
 ---
 
 ```{r setup}
 knitr::opts_chunk$set(echo = TRUE)
 
-library(ipumsr)      # used to read IPUMS extracts
-#library(plyr)        # used for ddply to calculate some within HH variables
-library(dplyr)       # used for data-cleaning and filtering
-library(tidyverse)  #used to reshape long to wide on some variables
+knitr::opts_chunk$set(echo = TRUE)
 
+# Data manipulation
+library(dplyr)
+library(tidyverse)
+
+# SQL connection
+library(DBI)
+library(odbc)
+
+# ACS database connection
+source("00_sql_connection.R")
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
 cfg <- load_config()
 
-# Define IPUMS input files 2019
-ipums_2019_1year <- file.path(
-  cfg$paths$input_dir,
-  cfg$IPUMS$input_2019
-)
-
-# Define IPUMS input files 2022
-ipums_2022_1year <- file.path(
-  cfg$paths$input_dir,
-  cfg$IPUMS$input_2022_1year
-)
-
-ipums_2022_5year <- file.path(
-  cfg$paths$input_dir,
-  cfg$IPUMS$input_2022_5year
-)
-
-# Define IPUMS input file 2024
-ipums_2024_1year <- file.path(
-  cfg$paths$input_dir,
-  cfg$IPUMS$input_2024_1year
-)
-
-ipums_2024_5year <- file.path(
-  cfg$paths$input_dir,
-  cfg$IPUMS$input_2024_5year
-)
-
-stopifnot(file.exists(ipums_2022_1year))
-stopifnot(file.exists(ipums_2022_5year))
-stopifnot(file.exists(ipums_2024_1year))
-stopifnot(file.exists(ipums_2024_5year))
-
 ```
 
+## Pull ACS PUMS data from SQL
 ```{r}
+# SQL extraction ---------------------------------------------
+extract_pums <- function(year) {
 
-ipums_files <- list(
-  "2019" = ipums_2019_1year,
-  "2022" = ipums_2022_1year,
-  "2024" = ipums_2024_1year
-)
+  person_view <- paste0(
+    "acs.pums.vi_1y_", year, "_persons_sd"
+  )
+
+  household_view <- paste0(
+    "acs.pums.vi_1y_", year, "_households_sd"
+  )
+
+  query <- sprintf(
+    "
+    SELECT
+        p.*,
+        h.WGTP,
+        h.HINCP
+    FROM %s p
+    INNER JOIN %s h
+        ON p.SERIALNO = h.SERIALNO
+    WHERE h.HINCP > 0
+    ",
+    person_view,
+    household_view
+  )
+
+  con <- connect_acs()
+
+  on.exit(
+    DBI::dbDisconnect(con),
+    add = TRUE
+  )
+
+  DBI::dbGetQuery(con, query)
+}
+
+# CPI --------------------------------------------------------------------
 
 cpi <- c(
   "2019" = 299.433,
   "2022" = 344.416,
-  "2024" = 373.321   
+  "2024" = 373.321
 )
 
-target_cpi <- cpi["2022"]   # all incomes converted to 2022 dollars
+target_cpi <- cpi[as.character(params$target_year)]
 
+# Process ACS PUMS --------------------------------------------------------
 
-process_ipums <- function(yr, ipums_file, cpi_value, target_cpi) {
+process_ipums <- function(
+    yr,
+    cpi_value,
+    target_cpi
+) {
 
-  ddi <- read_ipums_ddi(ipums_file)
+  data <- extract_pums(yr) %>%
+    mutate(
+      YEAR = yr,
+      SERIAL = SERIALNO,
+      PERNUM = SPORDER,
+      HHWT = WGTP,
+      PERWT = PWGTP,
+      AGE = AGEP,
+      HHINCOME = HINCP,
 
-  year_check <- read_ipums_micro(
-    ddi,
-    vars = "YEAR"
-  )
+      LABFORCE = if_else(
+        ESR %in% c(1, 2, 3, 4, 5),
+        2,
+        1
+      ),
 
-  years_found <- unique(year_check$YEAR)
+      EMPSTAT = case_when(
+        ESR %in% c(1, 2) ~ 1,
+        ESR %in% c(3, 4, 5) ~ 2,
+        ESR == 6 ~ 3,
+        TRUE ~ 0
+      ),
 
-  if (!all(years_found == yr)) {
-    stop(
-      sprintf(
-        "Expected YEAR=%s. Found: %s",
-        yr,
-        paste(sort(years_found), collapse = ", ")
-      )
+      RELATE = case_when(
+        RELSHIPP == 20 ~ 1,
+        RELSHIPP == 21 ~ 2,
+        TRUE ~ 3
+      ),
+
+      RELATED = if_else(
+        RELSHIPP == 20,
+        101,
+        NA_real_
+      ),
+
+      RACE = NA_real_,
+      RACED = NA_real_,
+      HHTYPE = NA_real_
     )
-  }
 
-  ipums_data <- read_ipums_micro(ddi)
-
-  data <- ipums_data %>%
-    filter(
-      GQ == 1,
-      COUNTYFIP == 73,
-      YEAR == yr
-    )
-
-  stopifnot(all(data$STATEFIP == 6))
-  stopifnot(all(data$COUNTYFIP == 73))
-  stopifnot(all(data$GQ == 1))
-
-  data <- data %>%
+  data_HH <- data %>%
     select(
-      -starts_with("REPWT"),
-      -STATEFIP,
-      -COUNTYFIP,
-      -GQ
-    )
-
-  data_HH <- subset(
-    data,
-    select = c(
       HHWT, PERNUM, PERWT, SERIAL,
       HHINCOME, AGE, RACE, RACED,
       SEX, HHTYPE, RELATE, RELATED,
       EMPSTAT, LABFORCE
     )
-  )
 
-  # Household Size
+  # Household size
   HHSize <- data_HH %>%
     group_by(SERIAL) %>%
     summarise(
@@ -129,9 +143,7 @@ process_ipums <- function(yr, ipums_file, cpi_value, target_cpi) {
       .groups = "drop"
     )
 
-  data <- right_join(data, HHSize, by = "SERIAL")
-
-  # Children
+  # Children present
   HHChild <- data_HH %>%
     select(SERIAL, RELATE, AGE) %>%
     mutate(
@@ -143,73 +155,68 @@ process_ipums <- function(yr, ipums_file, cpi_value, target_cpi) {
     ) %>%
     group_by(SERIAL) %>%
     summarise(
-      ChildPresent = max(IsChild, na.rm = TRUE),
+      ChildPresent = max(IsChild),
       .groups = "drop"
     )
 
-  data <- right_join(data, HHChild, by = "SERIAL")
-
-  # Seniors
+  # Seniors present
   HHSenior <- data_HH %>%
     select(SERIAL, AGE) %>%
     mutate(
-      SeniorPresent = if_else(AGE >= 65, 1, 0)
-    ) %>%
-    group_by(SERIAL) %>%
-    summarise(
-      SeniorPresent = max(SeniorPresent, na.rm = TRUE),
-      .groups = "drop"
-    )
-
-  data <- right_join(data, HHSenior, by = "SERIAL")
-
-  # Labor force
-  data <- data %>%
-    mutate(
-      LF = if_else(
-        (AGE >= 16 & AGE <= 70) &
-          LABFORCE == 2,
+      SeniorPresent = if_else(
+        AGE >= 65,
         1,
         0
       )
+    ) %>%
+    group_by(SERIAL) %>%
+    summarise(
+      SeniorPresent = max(SeniorPresent),
+      .groups = "drop"
     )
 
-  # Sex
   data <- data %>%
+    left_join(HHSize, by = "SERIAL") %>%
+    left_join(HHChild, by = "SERIAL") %>%
+    left_join(HHSenior, by = "SERIAL") %>%
     mutate(
-      SEX = if_else(SEX == 1, 1, 0)
-    )
+      LF = if_else(
+        AGE >= 16 &
+          AGE <= 70 &
+          LABFORCE == 2,
+        1,
+        0
+      ),
 
-  # Age categories
-  data <- data %>%
-    mutate(
+      SEX = if_else(
+        SEX == 1,
+        1,
+        0
+      ),
+
       AgeCode = case_when(
         AGE < 15 ~ 1,
-        AGE >= 15 & AGE < 25 ~ 2,
-        AGE >= 25 & AGE < 70 ~ 3,
-        AGE >= 70 ~ 4,
-        TRUE ~ NA_real_
+        AGE < 25 ~ 2,
+        AGE < 70 ~ 3,
+        TRUE ~ 4
       )
-    )
-
-  data <- data %>%
-    filter(RELATE == 1)
-
-  data <- data %>%
-    filter(HHINCOME > 0)
-
-  # CPI adjustment to 2022 dollars
-  data <- data %>%
+    ) %>%
+    filter(
+      RELATE == 1
+    ) %>%
     mutate(
-      ADJ_HHINCOME = HHINCOME *
+      ADJ_HHINCOME =
+        HHINCOME *
         (target_cpi / cpi_value)
     )
 
   cut_points <- c(
-    0, 15000, 30000, 45000, 60000,
-    75000, 100000, 125000, 150000,
-    200000, 300000, 500000,
-    700000, 900000, Inf
+    0, 15000, 30000, 45000,
+    60000, 75000, 100000,
+    125000, 150000, 200000,
+    300000, 500000,
+    700000, 900000,
+    Inf
   )
 
   incrementing_labels <- paste0(
@@ -229,7 +236,10 @@ process_ipums <- function(yr, ipums_file, cpi_value, target_cpi) {
     )
 
   dummies <- as.data.frame(
-    model.matrix(~ IncCat - 1, data = data)
+    model.matrix(
+      ~ IncCat - 1,
+      data = data
+    )
   )
 
   colnames(dummies) <- sub(
@@ -238,28 +248,20 @@ process_ipums <- function(yr, ipums_file, cpi_value, target_cpi) {
     colnames(dummies)
   )
 
-  data <- bind_cols(data, dummies)
-  
+  data <- data %>%
+    bind_cols(dummies) %>%
+    mutate(
+      placebo = sample(
+        1:100,
+        size = n(),
+        replace = TRUE
+      ),
 
-data <- data %>%
-  mutate(
-    placebo = sample(
-      1:100,
-      size = nrow(data),
-      replace = TRUE
-    )
-  )
-
-data <- data %>%
-  mutate(
-    placebo_trend = placebo*(YEAR-2018)
+      placebo_trend =
+        placebo * (YEAR - 2018)
     )
 
   rm(
-    ddi,
-    ipums_data,
-    year_check,
-    years_found,
     data_HH,
     HHSize,
     HHChild,
@@ -270,25 +272,35 @@ data <- data %>%
   data
 }
 
-years <- c(2019, 2022, 2024)
+# Create ACS datasets with functions -----------------------------------------------------
+
+years <- params$years
 
 ACS_list <- lapply(
   years,
   function(yr) {
     process_ipums(
       yr = yr,
-      ipums_file = ipums_files[[as.character(yr)]],
       cpi_value = cpi[as.character(yr)],
       target_cpi = target_cpi
     )
   }
 )
 
-names(ACS_list) <- paste0("ACS_", years, "_1Y")
+names(ACS_list) <- paste0(
+  "ACS_",
+  years,
+  "_1Y"
+)
+
+
+# Helper function for accessing ACS datasets
+get_acs <- function(year) {
+  ACS_list[[paste0("ACS_", year, "_1Y")]]
+}
 
 ```
 
- 
 ## Create HH level data for 2022 5 year ACS
 ```{r}
 
@@ -307,29 +319,31 @@ names(ACS_list) <- paste0("ACS_", years, "_1Y")
 # about how many such similarly headed households there are, not how many such
 # people (PERWT) there are
 
+# Household weights (HHWT) are used throughout because the objective is to
+# characterize households, not individual persons.
 
-years <- c(2019, 2022, 2024)
+ACS_1year_means <- lapply(
+  years,
+  function(yr) {
 
-ACS_Means <- lapply(years, function(yr) {
-  ACS_list[[paste0("ACS_", yr, "_1Y")]] %>%
-    summarise(
-      YEAR = first(YEAR),
-      ADJ_HHINCOME = weighted.mean(ADJ_HHINCOME, HHWT),
-      HHINCOME = weighted.mean(HHINCOME, HHWT),
-      SeniorPresent = weighted.mean(SeniorPresent, HHWT),
-      ChildPresent = weighted.mean(ChildPresent, HHWT),
-      AGE = weighted.mean(AGE, HHWT),
-      SEX = weighted.mean(SEX, HHWT),
-      LF = weighted.mean(LF, HHWT),
-      HHSize = weighted.mean(HHSize, HHWT),
-      placebo = weighted.mean(placebo),
-      NHH = sum(HHWT)
-    )
-})
+    get_acs(yr) %>%
+      summarise(
+        YEAR = first(YEAR),
+        ADJ_HHINCOME = weighted.mean(ADJ_HHINCOME, HHWT),
+        HHINCOME = weighted.mean(HHINCOME, HHWT),
+        SeniorPresent = weighted.mean(SeniorPresent, HHWT),
+        ChildPresent = weighted.mean(ChildPresent, HHWT),
+        AGE = weighted.mean(AGE, HHWT),
+        SEX = weighted.mean(SEX, HHWT),
+        LF = weighted.mean(LF, HHWT),
+        HHSize = weighted.mean(HHSize, HHWT),
+        placebo = weighted.mean(placebo),
+        NHH = sum(HHWT)
+      )
 
-
-ACS_1year_means <-bind_rows(ACS_Means)
-
+  }
+) %>%
+  bind_rows()
 
 ```
 
@@ -337,51 +351,44 @@ ACS_1year_means <-bind_rows(ACS_Means)
 ## Create observed bin counts from the ACS data by year
 
 ```{r}
+ACS_IncCat_Counts <- lapply(
+  years,
+  function(yr) {
 
-
-
-years <- c(2019, 2022, 2024)
-
-ACS_IncCat_Counts <- bind_rows(
-  lapply(years, function(yr) {
-    ACS_list[[paste0("ACS_", yr, "_1Y")]] %>%
+    get_acs(yr) %>%
       group_by(IncCat) %>%
       summarise(
         HH_Count = sum(HHWT, na.rm = TRUE),
         .groups = "drop"
       ) %>%
       mutate(YEAR = yr)
-  })
+
+  }
 ) %>%
+  bind_rows() %>%
   pivot_wider(
     names_from = IncCat,
     values_from = HH_Count
   ) %>%
   arrange(YEAR)
 
+# QA check 
+ACS_list[["ACS_2022_1Y"]] %>%
+  summarise(
+    HHs = n(),
+    WeightedHHs = sum(HHWT, na.rm = TRUE)
+  )
 
 ```
 
 
 ## Export CSV
-
 ```{r}
-
-# Create output directory if needed
 dir.create(
   cfg$paths$output_dir,
   recursive = TRUE,
   showWarnings = FALSE
 )
-
-# Map years to output filenames in config
-output_files <- list(
-  "2019" = cfg$IPUMS$output_file_2019_1year,
-  "2022" = cfg$IPUMS$output_file_2022_1year,
-  "2024" = cfg$IPUMS$output_file_2024_1year
-)
-
-
 
 verify_export <- function(df, output_file) {
 
@@ -391,8 +398,6 @@ verify_export <- function(df, output_file) {
     row.names = FALSE
   )
 
-  cat("Dataset saved to:", output_file, "\n")
-
   exported_data <- read.csv(output_file)
 
   stopifnot(
@@ -400,64 +405,47 @@ verify_export <- function(df, output_file) {
     identical(names(exported_data), names(df))
   )
 
-  cat("Export verification passed.\n")
-  cat("Rows:", nrow(exported_data), "\n")
-  cat("Columns:", ncol(exported_data), "\n\n")
+  cat(
+    "Export verification passed:",
+    basename(output_file),
+    "\n",
+    "Rows:", nrow(exported_data),
+    "\n",
+    "Columns:", ncol(exported_data),
+    "\n\n"
+  )
 }
 
-
-# Export each ACS dataset
+# Export ACS household datasets 
 for (yr in years) {
 
+  output_file <- file.path(
+    cfg$paths$output_dir,
+    cfg$IPUMS[[paste0(
+      "output_file_",
+      yr,
+      "_1year"
+    )]]
+  )
+
   verify_export(
-    ACS_list[[paste0("ACS_", yr, "_1Y")]],
-    file.path(
-      cfg$paths$output_dir,
-      output_files[[as.character(yr)]]
-    )
+    get_acs(yr),
+    output_file
   )
 
 }
 
-# export means
-output_means <- file.path(
-  cfg$paths$output_dir,
-  cfg$IPUMS$output_file_ACS_1year_means
-)
-
-
-# Write CSV
-write.csv(
-  ACS_1year_means,
-  output_means,
-  row.names = FALSE
-)
-
+# Export summary means
 
 verify_export(
   ACS_1year_means,
   file.path(
     cfg$paths$output_dir,
-    cfg$IPUMS$outout_file_ACS_1year_means
+    cfg$IPUMS$output_file_ACS_1year_means
   )
 )
 
-
-
-# Export Distributions 
-
-output_dis <- file.path(
-  cfg$paths$output_dir,
-  cfg$IPUMS$output_file_ACS_1year_IncDis
-)
-
-
-# Write CSV
-write.csv(
-  ACS_IncCat_Counts,
-  output_dis,
-  row.names = FALSE
-)
+# Export income distributions 
 
 verify_export(
   ACS_IncCat_Counts,
@@ -467,13 +455,10 @@ verify_export(
   )
 )
 
-#clean up the memory
+# Clean workspace 
+
 rm(list = ls())
 
 
-
-
-
 ```
-
 
