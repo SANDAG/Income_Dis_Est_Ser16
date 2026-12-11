@@ -24,7 +24,7 @@ cfg <- load_config()
 
 input_means <- file.path(
   cfg$paths$output_dir,
-  cfg$IPUMS$outout_file_ACS_1year_means
+  cfg$IPUMS$output_file_ACS_1year_means
 )
 
 input_dis <- file.path(
@@ -71,7 +71,7 @@ mean_base_pred <-readRDS(file_pred_mean_base)
 hh_alt_pred <-readRDS(file_pred_hh_alt)
 mean_alt_pred <-readRDS(file_pred_mean_alt)
 
-# Load the means and distibution data which covers all years
+# Load the means and distribution data which covers all years
 ACS_1year_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
@@ -258,12 +258,12 @@ mean_alt_joined <- prepare_mean_predictions(
 
 
 constant_distirbution <- mean_base_joined%>%
-  select(YEAR, model_year, model, IncCat, observed_HH)
+  dplyr::select(YEAR, model_year, model, IncCat, observed_HH)
 
 
 constant_predict <- ACS_1year_dis %>%
    filter(YEAR==2019) %>%
-  select(-YEAR) %>%
+  dplyr::select(-YEAR) %>%
     pivot_longer(
       cols = Inc1:Inc14,
       names_to = "IncCat",
@@ -309,7 +309,7 @@ model_RMSE_gen <- function(inputs) {
           RMSE = sqrt(mean_sq_error),
           dataset = dataset_name
         ) %>%
-        select(
+        dplyr::select(
           dataset,
           model,
           RMSE
@@ -530,12 +530,12 @@ joined_models$IncCat <- ordered(joined_models$IncCat, levels = paste0("Inc", 1:1
 #create a function to compare models
 
 constant_distirbution <- joined_models%>%
-  select(-predicted_HH)
+  dplyr::select(-predicted_HH)
 
 constant_predict <- observed_long %>%
   filter(YEAR==2019) %>%
   rename(predicted_HH = observed_HH) %>%
-  select(-YEAR)
+  dplyr::select(-YEAR)
   
 
 constant_dis <-constant_distirbution %>% right_join(constant_predict, by=c("IncCat"))
@@ -569,7 +569,7 @@ model_RMSE_gen <- function(inputs) {
           RMSE = sqrt(mean_sq_error),
           dataset = dataset_name
         ) %>%
-        select(
+        dplyr::select(
           dataset,
           model,
           RMSE

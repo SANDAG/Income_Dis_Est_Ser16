@@ -1,8 +1,18 @@
-
 ---
 title: "04_ppo_logit"
 date: "2026-11-19"
 output: html_document
+params:
+  years: [2019, 2022, 2024]
+  reg_years: [2019, 2024]
+  
+  x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
+  ppo_specs: !r list(
+    "2019" = FALSE ~ 1 +  LF + ChildPresent,
+    "2024" = FALSE ~ 1 +  LF + ChildPresent
+    )
+
+
 knit: (function(input, ...) {
     cfg <- yaml::read_yaml("../config/local.yml");
     dir.create(cfg$paths$output_reports_dir, showWarnings = FALSE, recursive = TRUE);
@@ -37,24 +47,35 @@ library(jtools)
 library(kableExtra)
 library(knitr)
 
+# this section is where you adjust the models that will be run below.
+# x_vector is your baseline independent variables for the model you wish to test against
+# x_alt are your alternative models you wish to use
+# 
+
+x_vector <- params$x_vector
+ 
+
+
+
+ppo_specs <- params$ppo_specs 
+ 
+
+## years are your years of data, reg_years are the years you are running the models for
+
+years <- params$years
+reg_years <- params$reg_years
+model_year <- params$model_year 
+
+formula <- as.formula(
+  paste("IncCat ~", x_vector)
+)
+
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
 cfg <- load_config()
-
-
  
-
-# Construct input file path
-input_2024 <- file.path(
-  cfg$paths$output_dir,
-  cfg$IPUMS$output_file_2024_1year
-)
-
-input_2019 <- file.path(
-  cfg$paths$output_dir,
-  cfg$IPUMS$output_file_2019_1year
-)
+## file path for means and distributions
 
 input_means <- file.path(
   cfg$paths$output_dir,
@@ -66,62 +87,66 @@ input_dis <- file.path(
   cfg$IPUMS$output_file_ACS_1year_IncDis
 )
 
+# File lists from config
+data_files <- list(
+  `2019` = cfg$IPUMS$output_file_2019_1year,
+  `2022` = cfg$IPUMS$output_file_2022_1year,
+  `2024` = cfg$IPUMS$output_file_2024_1year
+)
 
-## independent variables to be used in the regressions below.  This means you only
-## need to update them here.
 
-x_vector <- ("HHSize + ChildPresent + SeniorPresent + AGE + LF + SEX") 
+# Construct input file paths in a loop
+for (yr in years) {
+
+  assign(
+    paste0("input_", yr),
+    file.path(
+      cfg$paths$output_dir,
+      data_files[[as.character(yr)]]
+    )
+  )
+
+
+}
+
 
 stopifnot(file.exists(input_2019))
 stopifnot(file.exists(input_2024))
 stopifnot(file.exists(input_means))
 stopifnot(file.exists(input_dis))
 
-options(knitr.table.format = "html")
-
 ```
 
 
- 
 ```{r load_data, echo=FALSE, message=FALSE}
 
-## load the 2024 data and create the formula 
+ 
 
-ACS_1year_2024 <- read.csv(file.path(input_2024)) ## loads 2024 data
+# Load data into one dataframe
 
-#restoring ordered factor nature to the ordered factor variable
-ACS_1year_2024$IncCat <- ordered(ACS_1year_2024$IncCat, levels = paste0("Inc", 1:14))
+ACS_all <- bind_rows(
+  lapply(years, function(yr) {
+    read.csv(get(paste0("input_", yr))) %>%
+      mutate(YEAR = yr)
+  })
+)
 
-ACS_1year_means <-read.csv(file.path(input_means))
+
+# Load the means and distribution data which covers all years
+ACS_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
 
  
-Weighted_IPUMS <-as_survey(ACS_1year_2024, id=CLUSTER,
-                           weights=HHWT,
-                           strata=STRATA,
-                           nest=TRUE) 
-
-# set our formula, this saves us from retyping it for all the individual logistic
-# regressions and lets us test alternative specifications
-
-
-formula <- as.formula(
-  paste("IncCat ~", x_vector)
-)
-
- 
  
 
-``` 
+```
+
 
 ## Cross tabulation of variables 
 
-The purpose of this section is to look at the cross tabulation of independent 
-variables by income category.  When selecting variables to either be parallel or
-allowed to vary freely, we are looking for variables that have good coverage across
-most of their range.  That is to say, there is a balanced of observations across
-each of the income categories. 
+The purpose of this section is to look at the cross tabulation of independent variables by income category.  When selecting variables to either be parallel or allowed to vary freely, we are looking for variables that have good coverage across most of their range.  That is to say, there is a balanced of observations across each of the income categories. 
+
 ```{r cross_tabs, echo=FALSE, results='asis'}
 
 
@@ -129,18 +154,19 @@ each of the income categories.
 generate_documentation_tables <- function(
     design,
     formula,
-    outcome = "IncCat") {
+    year,
+    outcome = "IncCat"
+) {
+
+  cat("\n# Cross-tabulations for", year, "\n\n")
 
   predictors <- attr(terms(formula), "term.labels")
 
   for (var in predictors) {
 
-    cat("\n\n# ", var, "\n\n")
+    cat("\n\n## ", var, "\n\n")
 
-    ####################################################
     # Unweighted
-    ####################################################
-
     unwt <- table(
       design$variables[[outcome]],
       design$variables[[var]]
@@ -149,14 +175,18 @@ generate_documentation_tables <- function(
     unwt_df <- as.data.frame.matrix(unwt) |>
       tibble::rownames_to_column(outcome)
 
-    cat("\n### Unweighted Household Counts\n\n")
-
     print(
       kable(
         unwt_df,
         format = "html",
         digits = 0,
-        caption = paste("Income Category by", var)
+        caption = paste(
+          "Unweighted Income Category by",
+          var,
+          "(",
+          year,
+          ")"
+        )
       ) |>
         kable_styling(
           bootstrap_options = c(
@@ -168,10 +198,7 @@ generate_documentation_tables <- function(
         )
     )
 
-    ####################################################
     # Weighted
-    ####################################################
-
     wt <- svytable(
       as.formula(
         paste0("~", outcome, " + ", var)
@@ -188,14 +215,18 @@ generate_documentation_tables <- function(
       0
     )
 
-    cat("\n### Weighted Household Estimates\n\n")
-
     print(
       kable(
         wt_df,
         format = "html",
         digits = 0,
-        caption = paste("Weighted Income Category by", var)
+        caption = paste(
+          "Weighted Income Category by",
+          var,
+          "(",
+          year,
+          ")"
+        )
       ) |>
         kable_styling(
           bootstrap_options = c(
@@ -209,602 +240,810 @@ generate_documentation_tables <- function(
 
     cat("<br><br>")
   }
+
 }
 
+invisible(
+  lapply(reg_years, function(yr) {
 
+    ACS_data <- ACS_all %>%
+      filter(YEAR == yr)
 
-cross_tab_tables <- generate_documentation_tables(
-  design = Weighted_IPUMS,
-  formula = formula
+    Weighted_IPUMS <- as_survey(
+      ACS_data,
+      id = CLUSTER,
+      weights = HHWT,
+      strata = STRATA,
+      nest = TRUE,
+      center = TRUE,
+      scale = FALSE
+    )
+
+    generate_documentation_tables(
+      design = Weighted_IPUMS,
+      formula = formula,
+      year = yr
+    )
+
+  })
 )
-
-print(cross_tab_tables)
-
-
+  
+  
+  
 ```
 
 
+ 
 
-## Test which variables do or do not meet parallel lines assumption 
-```{r brant_graphs_2024, echo=FALSE}
 
-# Goal here is to test the Partial Proportional Odds Model (PPO).  This model allows you 
-# to take advantage of the fact that you have ordinal data for variables which
-# meet the parallel lines assumption, and let them vary randomly for the variables
-# which do not meet that assumption. In order to test if we should use a PPO
-# we would normally use a Brant Test.  That test effectively looks at if the coefficients 
-# (B) are close enough in the separate logistic models to have parallel slopes
-# after accounting for difference from sampling. However we have a complex survey
-# design featuring stratification which does not line up with the random sampling
-# assumption in the Brant test. This modification of the Brant test which uses
-# R's survey package to introduce the sampling weights.  The blog post detailing it
-# can be found here https://notstatschat.rbind.io/2023/02/09/checking-proportionality-of-odds/
+## Test which variables do or do not meet parallel lines assumption.
 
-#setting up the ordered logit model with weights
-m1 <-svyolr(formula, design = Weighted_IPUMS)
 
-K<-length(m1$lev) # acquire levels of the ordered category IncCat
-P<-length(m1$coef) # acquire # of coefficients which is 6 but we can change the model
+The goal here is to test the Partial Proportional Odds Model (PPO).  This model allows you
+to take advantage of the fact that you have ordinal data for variables which
+meet the parallel lines assumption, and let them vary randomly for the variables
+which do not meet that assumption. In order to test if we should use a PPO
+we would normally use a Brant Test.  That test effectively looks at if the coefficients
+(B) are close enough in the separate logistic models to have parallel slopes
+after accounting for difference from sampling. However we have a complex survey
+design featuring stratification which does not line up with the random sampling
+assumption in the Brant test. This modification of the Brant test which uses
+R's survey package to introduce the sampling weights.  The blog post detailing it
+can be found here https://notstatschat.rbind.io/2023/02/09/checking-proportionality-of-odds/
 
-# Get influence function which allows covariance matrix to be computed
-# This fist block defines the influence function
-get_infl <-function(k,formula,design){
-  y<-formula[[2]]
-  formula[[2]]<-bquote(I(as.numeric(.(y))>.(k)))
-  mk<-svyglm(formula, design, family= quasibinomial, influence=TRUE) #quasibinomial is the svglm package's logistic regression
-  list(coef(mk), attr(mk, "influence"))
+## PPO Brant test 
+
+```{r, echo=FALSE}
+
+brant_test_year <- function(yr, formula) {
+
+  ACS_data <- ACS_all %>%
+    filter(YEAR==yr)
+  
+  ACS_data$IncCat <- ordered(
+    ACS_data$IncCat,
+    levels = paste0("Inc", 1:14)
+  )
+
+
+  Weighted_IPUMS <- as_survey(
+    ACS_data,
+    id = CLUSTER,
+    weights = HHWT,
+    strata = STRATA,
+    nest = TRUE,
+    center = TRUE, 
+    scale = FALSE
+  )
+
+  #==================================================
+  # Ordered Logit
+  #==================================================
+
+  m1 <- svyolr(
+    formula,
+    design = Weighted_IPUMS
+  )
+
+  K <- length(m1$lev)
+  P <- length(m1$coef)
+
+  #==================================================
+  # Influence Function
+  #==================================================
+
+  get_infl <- function(k, formula, design) {
+
+    y <- formula[[2]]
+
+    formula[[2]] <- bquote(
+      I(as.numeric(.(y)) > .(k))
+    )
+
+    mk <- svyglm(
+      formula,
+      design,
+      family = quasibinomial,
+      influence = TRUE
+    )
+
+    list(
+      coef(mk),
+      attr(mk, "influence")
+    )
   }
 
-# This second block calls it and get the covariance matrix
-# lapply applied the function over each of our levels, running a binomial
-# regression for each level of the function, except the last which is the omitted category
-# combined_v is the variance covariance matrix based on the complex survey design totals
-fits<-lapply(1:(K-1), function(k) get_infl(k, formula, Weighted_IPUMS))
-infs<-do.call(cbind,lapply(fits,"[[",2))
-combined_V<- vcov(svytotal(infs/weights(Weighted_IPUMS), Weighted_IPUMS))
+  fits <- lapply(
+    1:(K - 1),
+    function(k) {
+      get_infl(k, formula, Weighted_IPUMS)
+    }
+  )
 
-# Now we extract the coefficients we care about to make the comparison
-conditional_V<- lapply(1:P, 
-                       function(p) 1/diag(solve(combined_V[c(p+1+(0:(K-2))*(P+1)), c(p+1+(0:(K-2))*(P+1))])))
-coefs<-lapply(fits,"[[",1)
+  infs <- do.call(
+    cbind,
+    lapply(fits, "[[", 2)
+  )
 
+  combined_V <- vcov(
+    svytotal(
+      infs / weights(Weighted_IPUMS),
+      Weighted_IPUMS
+    )
+  )
 
-## An initial visual test, if the point estimates on the coefficients are all within
-## one anther's error bars we are probably ok to use the ordinal model for that
-## coefficient, otherwise that var fails the parallel lines assumption
-## we can then make a modified formula and run it through the Brant test located
-## in the next code block
+  coefs <- lapply(fits, "[[", 1)
 
-res <- data.frame(
-  variable = rep(names(coefs[[1]])[-1], each = K - 1),
-  cutpoint = rep(names(m1$zeta), P),
-  estimate = as.vector(do.call(rbind, coefs)[,-1]),
-  se = sqrt(do.call(c, conditional_V))
-)
+  #==================================================
+  # Directional Brant Test
+  #==================================================
 
-res$cutpoint <- factor(
-  res$cutpoint,
-  levels = rev(names(m1$zeta)),
-  ordered = TRUE
-)
+  B <- do.call(
+    c,
+    lapply(coefs, "[", -1)
+  )
 
-res$lower <- res$estimate - 1.96 * res$se
-res$upper <- res$estimate + 1.96 * res$se
+  intercept_idx <- 1 + (0:(K - 2)) * (P + 1)
 
-# Creates a first-pass visual test.  If point estimates are generally within
-# the SE bars of the other point estimates, then it likely meets the parallel 
-# lines assumption. Confirm with Brand test below but do not fully rely on one
-# or the other. 
+  VarB <- combined_V[
+    -intercept_idx,
+    -intercept_idx
+  ]
 
-p<-ggplot(res,aes(y=cutpoint,col=cutpoint))+
-  geom_point(aes(x=estimate))+
-  geom_linerange(aes(xmin=lower,xmax=upper))+
-  facet_wrap(~variable,scales="free")+
-  theme(legend.position="none")+
-  geom_vline(aes(xintercept=z),linetype="dotted",
-             data.frame(z=m1$coef,variable=names(coefs[[1]])[-1]))
-print(p)
+  D_dir <- diag(P)
 
-```
-
-
-## modified Brant test
-```{r brant_test_2024, echo=FALSE}
-# Here is the modified Brant test which looks at how far away the 
-# unconstrained betas are from one another specifically testing if
-# B_{kp}=T_k*B_p 
-# T_k is a term for individual levels around the cut points.  
-# basically we want to know if the betas from running the Ordered Logit model
-# look like the Betas we get when we run the individual logit models, just
-# doing in that in a more statistically rigorous way which accounts for 
-# variance in the samples and complex survey sampling.
-
-# Rerun the model in case the previous block was not run
-m1 <-svyolr(formula, design = Weighted_IPUMS)
-
-# Terms needed for the Brant Test
-K <- length(m1$lev)  # Acquire levels of the ordered category IncCat
-P <- length(m1$coef) # Acquire number of coefficients 
-
-# Get influence function which allows covariance matrix to be computed
-# This fist block defines the influence function
-get_infl <- function(k, formula, design) {
-  y <- formula[[2]]
-  formula[[2]] <- bquote(I(as.numeric(.(y)) > .(k)))
-  mk <- svyglm(formula, design, family = quasibinomial, influence = TRUE)
-  list(coef(mk), attr(mk, "influence"))
-}
-
-# This second block calls the influence function and get the covariance matrix
-# lapply applied the function over each of our K-1 cut-points, running a binomial
-# regression for each level of the function, except the last which is the omitted category
- 
-fits <- lapply(1:(K - 1), function(k) get_infl(k, formula, Weighted_IPUMS))
-infs <- do.call(cbind, lapply(fits, "[[", 2))
-combined_V <- vcov(svytotal(infs / weights(Weighted_IPUMS), Weighted_IPUMS))
-
-coefs <- lapply(fits, "[[", 1)
-
-# Extract slope coefficients (excluding intercepts) and their joint covariance matrix
-B <- do.call(c, lapply(coefs, "[", -1))
-intercept_idx <- 1 + (0:(K - 2)) * (P + 1)
-VarB <- combined_V[-intercept_idx, -intercept_idx]
-
-# Tests whether slopes scale proportionally across cut-points: B_{kp} = T_k * B_p
-# creates a matrix so our output exists for all variables not just the join model
-
-D_dir <- diag(P)
-for (k in 2:(K - 1)) {
-  D_dir <- rbind(D_dir, diag(P))
-}
-D_dir <- cbind(D_dir, matrix(0, nrow = P * (K - 1), ncol = K - 2))
-
-for (k in 1:(K - 2)) {
-  D_dir[(P * k) + (1:P), P + k] <- coefs[[k + 1]][-1]
-}
-
-VarBinv <- solve(VarB)
-deltahat <- solve(t(D_dir) %*% VarBinv %*% D_dir, t(D_dir) %*% VarBinv %*% B)
-VarDelta <- solve(t(D_dir) %*% VarBinv %*% D_dir)
-
-i <- P + (1:(K - 2))
-brantTest_dir <- as.numeric(deltahat[i] %*% solve(VarDelta[i, i]) %*% deltahat[i])
-p_dir <- pchisq(brantTest_dir, df = (K - 2), lower.tail = FALSE)
-
-# Standard Omnibus & Per-Coefficient Brant Tests (Brant 1990, Section 2)
-# Tests strict equality of slopes across cut-points: B_{1p} = B_{2p} = ... = B_{(K-1)p}
-# E.G. "are all the individual coefficients from the logit model the same for each category?"
-
-D_std <- matrix(0, nrow = P * (K - 2), ncol = P * (K - 1))
-
-for (k in 1:(K - 2)) {
-  row_idx <- ((k - 1) * P + 1):(k * P)
-  col_idx_1 <- 1:P
-  col_idx_k <- (k * P + 1):((k + 1) * P)
-  
-  D_std[row_idx, col_idx_1] <- diag(P)
-  D_std[row_idx, col_idx_k] <- -diag(P)
-}
-
-# Standard Omnibus Test, tests all coefficients jointly
-diff_B <- D_std %*% B
-Var_diff <- D_std %*% VarB %*% t(D_std)
-X2_omnibus <- as.numeric(t(diff_B) %*% solve(Var_diff) %*% diff_B)
-df_omnibus <- P * (K - 2)
-p_omnibus <- pchisq(X2_omnibus, df = df_omnibus, lower.tail = FALSE)
-
-# Build results table starting with Directional Omnibus and Standard Omnibus
-coef_names <- names(m1$coef)
-results <- data.frame(
-  Test = c("Omnibus (Directional)", "Omnibus (Standard)", coef_names),
-  Chi2 = NA,
-  df = NA,
-  p_value = NA
-)
-
-results[1, 2:4] <- c(brantTest_dir, K - 2, p_dir)
-results[2, 2:4] <- c(X2_omnibus, df_omnibus, p_omnibus)
-
-# Loop through each individual coefficient test
-for (p in 1:P) {
-  p_rows <- seq(from = p, to = P * (K - 2), by = P)
-  D_p <- D_std[p_rows, , drop = FALSE]
-  
-  diff_p <- D_p %*% B
-  Var_p <- D_p %*% VarB %*% t(D_p)
-  
-  X2_p <- as.numeric(t(diff_p) %*% solve(Var_p) %*% diff_p)
-  df_p <- K - 2
-  p_val <- pchisq(X2_p, df = df_p, lower.tail = FALSE)
-  
-  results[p + 2, 2:4] <- c(X2_p, df_p, p_val)
-}
-
-# Format and print output directly into the R Markdown document 
-# Null is that the parallel lines assumption holds, small P=they are not parallel 
-# Note that Brant actually warns against using the Omnibus test, its included for
-# completeness
-
-results$Chi2 <- round(results$Chi2, 3)
-results$p_value <- round(results$p_value, 4)
-print(results, row.names = FALSE)
-
-# clear these away to rerun the Brant test later.  We could rename them below if
-# we want to have both Brant tests for some reason 
- rm(K, P, fits, infs, combined_V, conditional_V, coefs, D, B, VarB, VarBinv, deltahat, VarDelta)
-
-
-```
-
-
-## load the 2019 data and create the formula 
- 
-```{r load_2019_data}
-
-ACS_1year_2019 <- read.csv(file.path(input_2019)) ## loads 2024 data
-
-#restoring ordered factor nature to the ordered factor varriable
-ACS_1year_2019$IncCat <- ordered(ACS_1year_2019$IncCat, levels = paste0("Inc", 1:14))
-
-ACS_1year_means <-read.csv(file.path(input_means))
-
-ACS_1year_dis <-read.csv(file.path(input_dis))
-
-Weighted_IPUMS <-as_survey(ACS_1year_2019, id=CLUSTER,
-                           weights=HHWT,
-                           strata=STRATA,
-                           nest=TRUE)
- 
-
-
-formula <- as.formula(
-  paste("IncCat ~", x_vector)
-)
-
- 
- 
-
-``` 
-
-## Test which variables do or do not meet parallel lines assumption 
-```{r brant_graphs_2019, echo=FALSE}
-
-# Goal here is to test the Partial Proportional Odds Model (PPO).  This model allows you 
-# to take advantage of the fact that you have ordinal data for variables which
-# meet the parallel lines assumption, and let them vary randomly for the variables
-# which do not meet that assumption. In order to test if we should use a PPO
-# we would normally use a Brant Test.  That test effectively looks at if the coefficients 
-# (B) are close enough in the separate logistic models to have parallel slopes
-# after accounting for difference from sampling. However we have a complex survey
-# design featuring stratification which does not line up with the random sampling
-# assumption in the Brant test. This modification of the Brant test which uses
-# R's survey package to introduce the sampling weights.  The blog post detailing it
-# can be found here https://notstatschat.rbind.io/2023/02/09/checking-proportionality-of-odds/
-
-#setting up the ordered logit model with weights
-m1 <-svyolr(formula, design = Weighted_IPUMS)
-
-K<-length(m1$lev) # acquire levels of the ordered category IncCat
-P<-length(m1$coef) # acquire # of coefficients which is 6 but we can change the model
-
-#get influence function which allows covariance matrix to be computed
-#this fist block defines the influence function
-get_infl <-function(k,formula,design){
-  y<-formula[[2]]
-  formula[[2]]<-bquote(I(as.numeric(.(y))>.(k)))
-  mk<-svyglm(formula, design, family= quasibinomial, influence=TRUE) #quasibinomial is the svglm package's logistic regression
-  list(coef(mk), attr(mk, "influence"))
+  for (k in 2:(K - 1)) {
+    D_dir <- rbind(
+      D_dir,
+      diag(P)
+    )
   }
 
-#this second block calls it and get the covariance matrix
-# lapply applied the function over each of our levels, running a binomial
-# regression for each level of the function, except the last which is the omitted category
-# combined_v is the variance covariance matrix based on the complex survey design totals
-fits<-lapply(1:(K-1), function(k) get_infl(k, formula, Weighted_IPUMS))
-infs<-do.call(cbind,lapply(fits,"[[",2))
-combined_V<- vcov(svytotal(infs/weights(Weighted_IPUMS), Weighted_IPUMS))
+  D_dir <- cbind(
+    D_dir,
+    matrix(
+      0,
+      nrow = P * (K - 1),
+      ncol = K - 2
+    )
+  )
 
-# now we extract the coefficients we care about to make the comparison
-conditional_V<- lapply(1:P, 
-                       function(p) 1/diag(solve(combined_V[c(p+1+(0:(K-2))*(P+1)), c(p+1+(0:(K-2))*(P+1))])))
-coefs<-lapply(fits,"[[",1)
+  for (k in 1:(K - 2)) {
+
+    D_dir[
+      (P * k) + (1:P),
+      P + k
+    ] <- coefs[[k + 1]][-1]
+
+  }
+
+  VarBinv <- solve(VarB)
+
+  deltahat <- solve(
+    t(D_dir) %*% VarBinv %*% D_dir,
+    t(D_dir) %*% VarBinv %*% B
+  )
+
+  VarDelta <- solve(
+    t(D_dir) %*% VarBinv %*% D_dir
+  )
+
+  i <- P + (1:(K - 2))
+
+  brantTest_dir <- as.numeric(
+    deltahat[i] %*%
+      solve(VarDelta[i, i]) %*%
+      deltahat[i]
+  )
+
+  p_dir <- pchisq(
+    brantTest_dir,
+    df = (K - 2),
+    lower.tail = FALSE
+  )
+
+  #==================================================
+  # Standard Brant Test
+  #==================================================
+
+  D_std <- matrix(
+    0,
+    nrow = P * (K - 2),
+    ncol = P * (K - 1)
+  )
+
+  for (k in 1:(K - 2)) {
+
+    row_idx <- ((k - 1) * P + 1):(k * P)
+
+    col_idx_1 <- 1:P
+
+    col_idx_k <- (k * P + 1):((k + 1) * P)
+
+    D_std[row_idx, col_idx_1] <- diag(P)
+
+    D_std[row_idx, col_idx_k] <- -diag(P)
+
+  }
+
+  diff_B <- D_std %*% B
+
+  Var_diff <- D_std %*% VarB %*% t(D_std)
+
+  X2_omnibus <- as.numeric(
+    t(diff_B) %*%
+      solve(Var_diff) %*%
+      diff_B
+  )
+
+  df_omnibus <- P * (K - 2)
+
+  p_omnibus <- pchisq(
+    X2_omnibus,
+    df = df_omnibus,
+    lower.tail = FALSE
+  )
+
+  #==================================================
+  # Results Table
+  #==================================================
+
+  coef_names <- names(m1$coef)
+
+  results <- data.frame(
+    Test = c(
+      "Omnibus (Directional)",
+      "Omnibus (Standard)",
+      coef_names
+    ),
+    Chi2 = NA,
+    df = NA,
+    p_value = NA
+  )
+
+  results[1, 2:4] <- c(
+    brantTest_dir,
+    K - 2,
+    p_dir
+  )
+
+  results[2, 2:4] <- c(
+    X2_omnibus,
+    df_omnibus,
+    p_omnibus
+  )
+
+  for (p in 1:P) {
+
+    p_rows <- seq(
+      from = p,
+      to = P * (K - 2),
+      by = P
+    )
+
+    D_p <- D_std[
+      p_rows,
+      ,
+      drop = FALSE
+    ]
+
+    diff_p <- D_p %*% B
+
+    Var_p <- D_p %*% VarB %*% t(D_p)
+
+    X2_p <- as.numeric(
+      t(diff_p) %*%
+        solve(Var_p) %*%
+        diff_p
+    )
+
+    p_val <- pchisq(
+      X2_p,
+      df = K - 2,
+      lower.tail = FALSE
+    )
+
+    results[p + 2, 2:4] <- c(
+      X2_p,
+      K - 2,
+      p_val
+    )
+  }
+
+  results$Chi2 <- round(results$Chi2, 3)
+  results$p_value <- round(results$p_value, 4)
+
+  results$YEAR <- yr
 
 
-## An initial visual test, if the point estimates on the coefficients are all within
-## one anther's error bars we are probably ok to use the ordinal model for that
-## coefficient, otherwise that var fails the parallel lines assumption
-## we can then make a modified formula and run it through the Brant test located
-## in the next code block
-
-res <- data.frame(
-  variable = rep(names(coefs[[1]])[-1], each = K - 1),
-  cutpoint = rep(names(m1$zeta), P),
-  estimate = as.vector(do.call(rbind, coefs)[,-1]),
-  se = sqrt(do.call(c, conditional_V))
+list(
+  year = yr,
+  results = results,
+  coefs = coefs,
+  combined_V = combined_V,
+  m1 = m1,
+  K = K,
+  P = P
 )
 
-res$cutpoint <- factor(
-  res$cutpoint,
-  levels = rev(names(m1$zeta)),
-  ordered = TRUE
+
+
+}
+
+## separate plotting function
+
+
+plot_parallel_lines_year <- function(brant_obj) {
+
+  year <- brant_obj$year
+
+  coefs <- brant_obj$coefs
+  combined_V <- brant_obj$combined_V
+  m1 <- brant_obj$m1
+  K <- brant_obj$K
+  P <- brant_obj$P
+
+  conditional_V <- lapply(
+    1:(K - 1),
+    function(k) {
+
+      start_idx <- (k - 1) * (P + 1) + 2
+      end_idx   <- (k - 1) * (P + 1) + P + 1
+
+      diag(
+        combined_V[
+          start_idx:end_idx,
+          start_idx:end_idx
+        ]
+      )
+    }
+  )
+
+  res <- data.frame(
+    variable = rep(
+      names(coefs[[1]])[-1],
+      each = K - 1
+    ),
+    cutpoint = rep(
+      names(m1$zeta),
+      P
+    ),
+    estimate = as.vector(
+      do.call(rbind, coefs)[, -1]
+    ),
+    se = sqrt(
+      do.call(c, conditional_V)
+    )
+  )
+
+  res$cutpoint <- factor(
+    res$cutpoint,
+    levels = rev(names(m1$zeta)),
+    ordered = TRUE
+  )
+
+  res$lower <- res$estimate - 1.96 * res$se
+  res$upper <- res$estimate + 1.96 * res$se
+
+  ggplot(
+    res,
+    aes(
+      y = cutpoint,
+      colour = cutpoint
+    )
+  ) +
+    geom_point(
+      aes(x = estimate)
+    ) +
+    geom_linerange(
+      aes(
+        xmin = lower,
+        xmax = upper
+      )
+    ) +
+    facet_wrap(
+      ~ variable,
+      scales = "free"
+    ) +
+    theme(
+      legend.position = "none"
+    ) +
+    labs(
+      title = paste(
+        "Parallel Lines Diagnostic",
+        year
+      )
+    ) +
+    geom_vline(
+      aes(xintercept = z),
+      linetype = "dotted",
+      data = data.frame(
+        z = m1$coef,
+        variable = names(coefs[[1]])[-1]
+      )
+    )
+}
+
+# brant_2024 <- brant_test_year(
+#   reg_years,
+#   formula = formula
+# )
+
+ 
+
+brant_results <- setNames(
+  lapply(
+    years,
+    brant_test_year,
+    formula = formula
+  ),
+  years
 )
 
-res$lower <- res$estimate - 1.96 * res$se
-res$upper <- res$estimate + 1.96 * res$se
+brant_plots <- lapply(
+  brant_results,
+  plot_parallel_lines_year
+)
 
-p<-ggplot(res,aes(y=cutpoint,col=cutpoint))+
-  geom_point(aes(x=estimate))+
-  geom_linerange(aes(xmin=lower,xmax=upper))+
-  facet_wrap(~variable,scales="free")+
-  theme(legend.position="none")+
-  geom_vline(aes(xintercept=z),linetype="dotted",
-             data.frame(z=m1$coef,variable=names(coefs[[1]])[-1]))
-print(p)
+brant_tables <- bind_rows(
+  lapply(
+    brant_results,
+    function(x) x$results
+  )
+)
+
+print(brant_tables)
+
+for (yr in names(brant_plots)) {
+
+  print(
+    brant_plots[[yr]]
+  )
+
+}
 
 ```
 
 
-## modified Brant test
-```{r brant_test_2019, echo=FALSE}
-## here is then the modified Brant test which looks at how far away the 
-## unconstrained betas are from one another specifically testing if
-## B_{kp}=T_k*B_p 
-## T_k is a term for individual levels around the cut points.  
-## basically we want to know if the betas from running the Ordered Logit model
-## look like the Betas we get when we run the individual logit models, just
-## doing in that in a more statistically rigorous way which accounts for 
-## variance in the samples and complex survey sampling.
+```{r regressions, echo=FALSE}
 
 
-# Rerun the model in case the previous block was not run
-m1 <-svyolr(formula, design = Weighted_IPUMS)
+fit_models_year <- function(
+    yr,
+    x_vector,
+    ppo_specs
+) {
 
-#terms needed for the Brant Test
-K <- length(m1$lev)  # Acquire levels of the ordered category IncCat
-P <- length(m1$coef) # Acquire number of coefficients 
+  ACS_data <- ACS_all %>%
+    filter(YEAR == yr)
 
-# Get influence function which allows covariance matrix to be computed
-# This fist block defines the influence function
-get_infl <- function(k, formula, design) {
-  y <- formula[[2]]
-  formula[[2]] <- bquote(I(as.numeric(.(y)) > .(k)))
-  mk <- svyglm(formula, design, family = quasibinomial, influence = TRUE)
-  list(coef(mk), attr(mk, "influence"))
-}
-
-# This second block calls the influence function and get the covariance matrix
-# lapply applied the function over each of our K-1 cut-points, running a binomial
-# regression for each level of the function, except the last which is the omitted category
- 
-fits <- lapply(1:(K - 1), function(k) get_infl(k, formula, Weighted_IPUMS))
-infs <- do.call(cbind, lapply(fits, "[[", 2))
-combined_V <- vcov(svytotal(infs / weights(Weighted_IPUMS), Weighted_IPUMS))
-
-coefs <- lapply(fits, "[[", 1)
-
-# Extract slope coefficients (excluding intercepts) and their joint covariance matrix
-B <- do.call(c, lapply(coefs, "[", -1))
-intercept_idx <- 1 + (0:(K - 2)) * (P + 1)
-VarB <- combined_V[-intercept_idx, -intercept_idx]
-
-# Tests whether slopes scale proportionally across cut-points: B_{kp} = T_k * B_p
-# creates a matrix so our output exists for all variables not just the join model
-
-D_dir <- diag(P)
-for (k in 2:(K - 1)) {
-  D_dir <- rbind(D_dir, diag(P))
-}
-D_dir <- cbind(D_dir, matrix(0, nrow = P * (K - 1), ncol = K - 2))
-
-for (k in 1:(K - 2)) {
-  D_dir[(P * k) + (1:P), P + k] <- coefs[[k + 1]][-1]
-}
-
-VarBinv <- solve(VarB)
-deltahat <- solve(t(D_dir) %*% VarBinv %*% D_dir, t(D_dir) %*% VarBinv %*% B)
-VarDelta <- solve(t(D_dir) %*% VarBinv %*% D_dir)
-
-i <- P + (1:(K - 2))
-brantTest_dir <- as.numeric(deltahat[i] %*% solve(VarDelta[i, i]) %*% deltahat[i])
-p_dir <- pchisq(brantTest_dir, df = (K - 2), lower.tail = FALSE)
-
-# Standard Omnibus & Per-Coefficient Brant Tests (Brant 1990, Section 2)
-# Tests strict equality of slopes across cut-points: B_{1p} = B_{2p} = ... = B_{(K-1)p}
-# E.G. are all the individual coefficients from the logit model the same for each category? 
-
-D_std <- matrix(0, nrow = P * (K - 2), ncol = P * (K - 1))
-
-for (k in 1:(K - 2)) {
-  row_idx <- ((k - 1) * P + 1):(k * P)
-  col_idx_1 <- 1:P
-  col_idx_k <- (k * P + 1):((k + 1) * P)
+  Weighted_IPUMS <- as_survey(
+    ACS_data,
+    id = CLUSTER,
+    weights = HHWT,
+    strata = STRATA,
+    nest = TRUE,
+    center = TRUE,
+    scale = FALSE
+  )
   
-  D_std[row_idx, col_idx_1] <- diag(P)
-  D_std[row_idx, col_idx_k] <- -diag(P)
-}
-
-# Standard Omnibus Test, tests all coefficents jointly
-diff_B <- D_std %*% B
-Var_diff <- D_std %*% VarB %*% t(D_std)
-X2_omnibus <- as.numeric(t(diff_B) %*% solve(Var_diff) %*% diff_B)
-df_omnibus <- P * (K - 2)
-p_omnibus <- pchisq(X2_omnibus, df = df_omnibus, lower.tail = FALSE)
-
-# Build results table starting with Directional Omnibus and Standard Omnibus
-coef_names <- names(m1$coef)
-results <- data.frame(
-  Test = c("Omnibus (Directional)", "Omnibus (Standard)", coef_names),
-  Chi2 = NA,
-  df = NA,
-  p_value = NA
+  y_vector <- names(
+  ACS_data %>%
+    dplyr::select(
+      matches("^Inc[0-9]+$")
+    )
 )
 
-results[1, 2:4] <- c(brantTest_dir, K - 2, p_dir)
-results[2, 2:4] <- c(X2_omnibus, df_omnibus, p_omnibus)
+  # ==================================================
+  # Training metadata
+  # ==================================================
 
-# Loop through each individual coefficient test
-for (p in 1:P) {
-  p_rows <- seq(from = p, to = P * (K - 2), by = P)
-  D_p <- D_std[p_rows, , drop = FALSE]
+  train_distribution <- ACS_data %>%
+    summarise(
+      YEAR = first(YEAR),
+      n = n(),
+      across(
+        all_of(y_vector),
+        ~ weighted.mean(.x, HHWT)
+      )
+    )
+
   
-  diff_p <- D_p %*% B
-  Var_p <- D_p %*% VarB %*% t(D_p)
-  
-  X2_p <- as.numeric(t(diff_p) %*% solve(Var_p) %*% diff_p)
-  df_p <- K - 2
-  p_val <- pchisq(X2_p, df = df_p, lower.tail = FALSE)
-  
-  results[p + 2, 2:4] <- c(X2_p, df_p, p_val)
+
+  # ==================================================
+  # PPO Model
+  # ==================================================
+
+  parallel_spec <- ppo_specs[[as.character(yr)]]
+
+  if (!is.null(parallel_spec)) {
+
+    ppo_formula <- as.formula(
+      paste(
+        "IncCat ~",
+        paste(x_vector, collapse = " + ")
+      )
+    )
+
+    ppo_model <- svy_vglm(
+      formula = ppo_formula,
+      family = cumulative(
+        link = "logitlink",
+        parallel = parallel_spec
+      ),
+      design = Weighted_IPUMS
+    )
+
+    ppo_note <- NULL
+
+  } else {
+
+    ppo_model <- NULL
+
+    ppo_note <- paste(
+      "No PPO model specified for year",
+      yr
+    )
+
+    message(ppo_note)
+  }
+
+  # ==================================================
+  # Return results
+  # ==================================================
+
+  list(
+    year = yr,
+    training_rows = nrow(ACS_data),
+    x_vector = x_vector,
+    y_vector = y_vector,  
+
+    ppo_spec = parallel_spec,
+    ppo_note = ppo_note,
+    training_distribution = train_distribution,
+    ppo_model = ppo_model
+  )
 }
 
-# Format and print output directly into the R Markdown document 
-# Null is that the parallel lines assumption holds, small P=they are not parallel 
-# Note that Brant actually warns against using the Omnibus test, its included for
-# completeness
 
-results$Chi2 <- round(results$Chi2, 3)
-results$p_value <- round(results$p_value, 4)
-print(results, row.names = FALSE)
+model_results <- setNames(
+  lapply(
+    reg_years,
+    fit_models_year,
+    x_vector = x_vector,
+    ppo_specs = ppo_specs
+  ),
+  reg_years
+)
 
-# Clean up data
- rm(K, P, fits, infs, combined_V, conditional_V, coefs, D, B, VarB, VarBinv, deltahat, VarDelta)
 
+modelsummary(model_results$`2019`$ppo_model, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value"), title = "2019 PPO model")
+modelsummary(model_results$`2024`$ppo_model, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value"), title = "2024 PPO model")
 
 ```
 
 
-Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
-```{r run_models, echo=FALSE}
-## based on the visual test and confirming with the Brant test, we modify the 
-## model.  The formula remains the same but under family we add the option
-## parallel = TRUE ~ and follow with the variables that should be treated
-## as having a parallel trend with the syntax ~ X1+X2+...+Xn where X are our  
-## parallel variables.  We can flip this to parallel = FALSE and then specify 
-## the non-parallel variables instead if there are many of them
 
 
- 
+<!-- ```{r run_models, echo=FALSE} -->
+<!-- ## based on the visual test and confirming with the Brant test, we modify the  -->
+<!-- ## model.  The formula remains the same but under family we add the option -->
+<!-- ## parallel = TRUE ~ and follow with the variables that should be treated -->
+<!-- ## as having a parallel trend with the syntax ~ X1+X2+...+Xn where X are our   -->
+<!-- ## parallel variables.  We can flip this to parallel = FALSE and then specify  -->
+<!-- ## the non-parallel variables instead if there are many of them -->
 
-Weighted_IPUMS_19 <-as_survey(ACS_1year_2019, id=CLUSTER,
-                           weights=HHWT,
-                           strata=STRATA,
-                           nest=TRUE)
+<!-- ACS_1year_2019 <- ACS_all %>% -->
+<!--   filter(YEAR==2019) -->
 
-Weighted_IPUMS_24 <-as_survey(ACS_1year_2024, id=CLUSTER,
-                           weights=HHWT,
-                           strata=STRATA,
-                           nest=TRUE)
-
- 
-
-ppo_model_19 <- svy_vglm(
-  formula = formula,
-  family = cumulative(link = "logitlink", parallel = TRUE ~ -1+ SEX),
-  design = Weighted_IPUMS_19
-)
-
-ppo_model_24 <- svy_vglm(
-  formula = formula,
-  family = cumulative(link = "logitlink", parallel = TRUE ~ -1+ SEX),
-  design = Weighted_IPUMS_24
-)
-
-## to do, create an un-stacked model summary table for easy viewing.  
-## log-odds presented here not easy to interpret anyways so this is a low priority 
-
-```
-## Input the observed ACS sample mean and predict based on the PPO model
-
-```{r predict_means, echo=FALSE}
-
-ppo_probs_19 <- predict(
-  ppo_model_19,
-  newdata = ACS_1year_means,
-  type = "response"
-)
+<!-- ACS_1year_2024 <- ACS_all %>% -->
+<!--   filter(YEAR==2024) -->
 
 
-pred_ppo_2019 <- as.data.frame(ppo_probs_19) %>%
-  mutate(YEAR = ACS_1year_means$YEAR) %>%
-  relocate(YEAR)
+<!-- Weighted_IPUMS_19 <-as_survey(ACS_1year_2019, id=CLUSTER, -->
+<!--                            weights=HHWT, -->
+<!--                            strata=STRATA, -->
+<!--                            nest=TRUE) -->
 
- 
-ppo_probs_24 <- predict(
-  ppo_model_24,
-  newdata = ACS_1year_means,
-  type = "response"
-)
-
-pred_ppo_2024 <- as.data.frame(ppo_probs_24) %>%
-  mutate(YEAR = ACS_1year_means$YEAR) %>%
-  relocate(YEAR)
+<!-- Weighted_IPUMS_24 <-as_survey(ACS_1year_2024, id=CLUSTER, -->
+<!--                            weights=HHWT, -->
+<!--                            strata=STRATA, -->
+<!--                            nest=TRUE) -->
 
 
-```
 
-## Export the predictions to csv
+<!-- ppo_model_19 <- svy_vglm( -->
+<!--   formula = formula, -->
+<!--   family = cumulative(link = "logitlink", parallel = TRUE ~ -1+ SEX), -->
+<!--   design = Weighted_IPUMS_19 -->
+<!-- ) -->
 
-```{r export_predict, echo=FALSE}
+<!-- ppo_model_24 <- svy_vglm( -->
+<!--   formula = formula, -->
+<!--   family = cumulative(link = "logitlink", parallel = TRUE ~ -1+ SEX), -->
+<!--   design = Weighted_IPUMS_24 -->
+<!-- ) -->
 
-stopifnot(!is.null(cfg$paths$output_dir))
+<!-- ## to do, create an un-stacked model summary table for easy viewing.   -->
+<!-- ## log-odds presented here not easy to interpret anyways so this is a low priority  -->
 
-## export individual logit predictions 2024 data
+<!-- modelsummary(ppo_model_19, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value")) -->
+<!-- modelsummary(ppo_model_24, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value")) -->
 
-# Create output directory if it does not exist
-dir.create(
-  cfg$paths$output_dir,
-  recursive = TRUE,
-  showWarnings = FALSE
-)
+<!-- ``` -->
+<!-- ## Input the observed ACS sample mean and predict based on the PPO model -->
 
-years <- c("2019", "2024")
+<!-- ```{r predict_means, echo=FALSE} -->
 
-## make a list of output matrices for bespoke logit models
-pred_matrices <- list(
-  `2019` = pred_ppo_2019,
-  `2024` = pred_ppo_2024
-)
-
-
-## file list for export
-ppo_files <- list(
-  `2019` = cfg$Predict$output_file_ppo_2019_1year,
-  `2024` = cfg$Predict$output_file_ppo_2024_1year
-)
-
-# uses pred_matricies but any would work
-# for (yr in years) {
-#   
-#   print(yr)
-#   
-#   print(cfg$paths$output_dir)
-#   
-#   
-#   # create filepath for bespoke models
-#   output_ppo <- file.path(
-#     cfg$paths$output_dir,
-#     ppo_files[[yr]]
-#   )
-# 
-#  
-#  # write csv for bespoke models
-#   write.csv(
-#     pred_matrices[[yr]],
-#     output_ppo,
-#     row.names = FALSE
-#   )
-# 
-# 
-#  
-# }
-
-  
- #clean up the memory
-rm(list = ls())
+<!-- ppo_probs_19 <- predict( -->
+<!--   ppo_model_19, -->
+<!--   newdata = ACS_1year_means, -->
+<!--   type = "response" -->
+<!-- ) -->
 
 
-```
- 
+<!-- pred_ppo_2019 <- as.data.frame(ppo_probs_19) %>% -->
+<!--   mutate(YEAR = ACS_1year_means$YEAR) %>% -->
+<!--   relocate(YEAR) -->
 
 
+<!-- ppo_probs_24 <- predict( -->
+<!--   ppo_model_24, -->
+<!--   newdata = ACS_1year_means, -->
+<!--   type = "response" -->
+<!-- ) -->
+
+<!-- pred_ppo_2024 <- as.data.frame(ppo_probs_24) %>% -->
+<!--   mutate(YEAR = ACS_1year_means$YEAR) %>% -->
+<!--   relocate(YEAR) -->
+
+
+<!-- ``` -->
+
+<!-- ## Export the predictions to csv -->
+
+<!-- ```{r export_predict, echo=FALSE} -->
+
+<!-- stopifnot(!is.null(cfg$paths$output_dir)) -->
+
+<!-- ## export individual logit predictions 2024 data -->
+
+<!-- # Create output directory if it does not exist -->
+<!-- dir.create( -->
+<!--   cfg$paths$output_dir, -->
+<!--   recursive = TRUE, -->
+<!--   showWarnings = FALSE -->
+<!-- ) -->
+
+<!-- years <- c("2019", "2024") -->
+
+<!-- ## make a list of output matrices for bespoke logit models -->
+<!-- pred_matrices <- list( -->
+<!--   `2019` = pred_ppo_2019, -->
+<!--   `2024` = pred_ppo_2024 -->
+<!-- ) -->
+
+
+<!-- ## file list for export -->
+<!-- ppo_files <- list( -->
+<!--   `2019` = cfg$Predict$output_file_ppo_2019_1year, -->
+<!--   `2024` = cfg$Predict$output_file_ppo_2024_1year -->
+<!-- ) -->
+
+<!-- # uses pred_matricies but any would work -->
+<!-- # for (yr in years) { -->
+<!-- #    -->
+<!-- #   print(yr) -->
+<!-- #    -->
+<!-- #   print(cfg$paths$output_dir) -->
+<!-- #    -->
+<!-- #    -->
+<!-- #   # create filepath for bespoke models -->
+<!-- #   output_ppo <- file.path( -->
+<!-- #     cfg$paths$output_dir, -->
+<!-- #     ppo_files[[yr]] -->
+<!-- #   ) -->
+<!-- #  -->
+<!-- #   -->
+<!-- #  # write csv for bespoke models -->
+<!-- #   write.csv( -->
+<!-- #     pred_matrices[[yr]], -->
+<!-- #     output_ppo, -->
+<!-- #     row.names = FALSE -->
+<!-- #   ) -->
+<!-- #  -->
+<!-- #  -->
+<!-- #   -->
+<!-- # } -->
+
+
+<!--  #clean up the memory -->
+<!-- rm(list = ls()) -->
+
+
+<!-- ``` -->
+
+
+<!-- ```{r brant_graphs_2024, echo=FALSE} -->
+
+<!-- #OLD CODE KEPT FOR DOUCMENTATION -->
+
+<!-- # Goal here is to test the Partial Proportional Odds Model (PPO).  This model allows you -->
+<!-- # to take advantage of the fact that you have ordinal data for variables which -->
+<!-- # meet the parallel lines assumption, and let them vary randomly for the variables -->
+<!-- # which do not meet that assumption. In order to test if we should use a PPO -->
+<!-- # we would normally use a Brant Test.  That test effectively looks at if the coefficients -->
+<!-- # (B) are close enough in the separate logistic models to have parallel slopes -->
+<!-- # after accounting for difference from sampling. However we have a complex survey -->
+<!-- # design featuring stratification which does not line up with the random sampling -->
+<!-- # assumption in the Brant test. This modification of the Brant test which uses -->
+<!-- # R's survey package to introduce the sampling weights.  The blog post detailing it -->
+<!-- # can be found here https://notstatschat.rbind.io/2023/02/09/checking-proportionality-of-odds/ -->
+
+<!-- #setting up the ordered logit model with weights -->
+<!-- m1 <-svyolr(formula, design = Weighted_IPUMS) -->
+
+<!-- K<-length(m1$lev) # acquire levels of the ordered category IncCat -->
+<!-- P<-length(m1$coef) # acquire # of coefficients which is 6 but we can change the model -->
+
+<!-- # Get influence function which allows covariance matrix to be computed -->
+<!-- # This fist block defines the influence function -->
+<!-- get_infl <-function(k,formula,design){ -->
+<!--   y<-formula[[2]] -->
+<!--   formula[[2]]<-bquote(I(as.numeric(.(y))>.(k))) -->
+<!--   mk<-svyglm(formula, design, family= quasibinomial, influence=TRUE) #quasibinomial is the svglm package's logistic regression -->
+<!--   list(coef(mk), attr(mk, "influence")) -->
+<!--   } -->
+
+<!-- # This second block calls it and get the covariance matrix -->
+<!-- # lapply applied the function over each of our levels, running a binomial -->
+<!-- # regression for each level of the function, except the last which is the omitted category -->
+<!-- # combined_v is the variance covariance matrix based on the complex survey design totals -->
+<!-- fits<-lapply(1:(K-1), function(k) get_infl(k, formula, Weighted_IPUMS)) -->
+<!-- infs<-do.call(cbind,lapply(fits,"[[",2)) -->
+<!-- combined_V<- vcov(svytotal(infs/weights(Weighted_IPUMS), Weighted_IPUMS)) -->
+
+<!-- # Now we extract the coefficients we care about to make the comparison -->
+<!-- conditional_V<- lapply(1:P,  -->
+<!--                        function(p) 1/diag(solve(combined_V[c(p+1+(0:(K-2))*(P+1)), c(p+1+(0:(K-2))*(P+1))]))) -->
+<!-- coefs<-lapply(fits,"[[",1) -->
+
+
+<!-- ## An initial visual test, if the point estimates on the coefficients are all within -->
+<!-- ## one anther's error bars we are probably ok to use the ordinal model for that -->
+<!-- ## coefficient, otherwise that var fails the parallel lines assumption -->
+<!-- ## we can then make a modified formula and run it through the Brant test located -->
+<!-- ## in the next code block -->
+
+<!-- res <- data.frame( -->
+<!--   variable = rep(names(coefs[[1]])[-1], each = K - 1), -->
+<!--   cutpoint = rep(names(m1$zeta), P), -->
+<!--   estimate = as.vector(do.call(rbind, coefs)[,-1]), -->
+<!--   se = sqrt(do.call(c, conditional_V)) -->
+<!-- ) -->
+
+<!-- res$cutpoint <- factor( -->
+<!--   res$cutpoint, -->
+<!--   levels = rev(names(m1$zeta)), -->
+<!--   ordered = TRUE -->
+<!-- ) -->
+
+<!-- res$lower <- res$estimate - 1.96 * res$se -->
+<!-- res$upper <- res$estimate + 1.96 * res$se -->
+
+<!-- # Creates a first-pass visual test.  If point estimates are generally within -->
+<!-- # the SE bars of the other point estimates, then it likely meets the parallel  -->
+<!-- # lines assumption. Confirm with Brand test below but do not fully rely on one -->
+<!-- # or the other.  -->
+
+<!-- p<-ggplot(res,aes(y=cutpoint,col=cutpoint))+ -->
+<!--   geom_point(aes(x=estimate))+ -->
+<!--   geom_linerange(aes(xmin=lower,xmax=upper))+ -->
+<!--   facet_wrap(~variable,scales="free")+ -->
+<!--   theme(legend.position="none")+ -->
+<!--   geom_vline(aes(xintercept=z),linetype="dotted", -->
+<!--              data.frame(z=m1$coef,variable=names(coefs[[1]])[-1])) -->
+<!-- print(p) -->
+
+<!-- ``` -->
 

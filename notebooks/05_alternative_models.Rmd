@@ -17,10 +17,10 @@ params:
   run_brant: FALSE
   run_baseline: TRUE
   
-  x_vector_alt: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+HHSize*ChildPresent"
+  x_vector_alt: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
   ppo_specs_alt: !r list(
-    "2019" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent + HHSize + HHSize*ChildPresent,
-    "2024" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent + HHSize + HHSize*ChildPresent
+    "2019" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent,
+    "2024" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent
     )
 
 ---
@@ -133,7 +133,7 @@ stopifnot(file.exists(input_dis))
 ```
 
 
-# load the data 
+ 
 
 ```{r}
  
@@ -1012,8 +1012,10 @@ fit_models_year <- function(
   )
 
   y_vector <- names(
-    ACS_data %>%
-      select(num_range("Inc", 1:14))
+  ACS_data %>%
+    dplyr::select(
+      matches("^Inc[0-9]+$")
+    )
   )
 
   # ==================================================
@@ -1152,7 +1154,7 @@ fit_models_year <- function(
     year = yr,
     training_rows = nrow(ACS_data),
     x_vector = x_vector,
-    y_vector = y_vector,  # <--- ADD THIS LINE
+    y_vector = y_vector,   
 
     ppo_spec = parallel_spec,
     ppo_note = ppo_note,
@@ -1214,8 +1216,10 @@ fit_models_year <- function(
   )
 
   y_vector <- names(
-    ACS_data %>%
-      select(num_range("Inc", 1:14))
+  ACS_data %>%
+    dplyr::select(
+      matches("^Inc[0-9]+$")
+    )
   )
 
   # ==================================================
@@ -1414,7 +1418,7 @@ predict_model_bundle <- function(
         filter(YEAR != train_year)
 
       hh_info <- predict_data %>%
-        select(
+        dplyr::select(
           YEAR,
           HHWT,
           STRATA,
@@ -1752,7 +1756,7 @@ predict_model_bundle <- function(
         filter(YEAR != train_year)
 
       hh_info <- predict_data %>%
-        select(
+        dplyr::select(
           YEAR,
           HHWT,
           STRATA,

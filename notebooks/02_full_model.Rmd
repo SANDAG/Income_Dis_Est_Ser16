@@ -1,7 +1,7 @@
 ---
 title: "02_full_model.Rmd"
 output: html_document
-date: "2026-11-18"
+date: "`r format(Sys.time(), '%d/%m/%y')`"
 params: 
   model_years: [2019, 2024]
   years: ["2019", "2022", "2024"]
@@ -19,7 +19,7 @@ knit: (function(input, ...) {
   })
 ---
 
-```{r setup, echo=FALSE}
+```{r setup, echo=FALSE, message=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 
 
@@ -91,6 +91,7 @@ stopifnot(file.exists(input_dis))
 
 ```
 
+
 ```{r list_packages}
 installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
 ``` 
@@ -130,7 +131,7 @@ The following tables compare the mean values across years, and then within incom
 </ol>
 
 
-```{r Summary_stats, results='asis'}
+```{r Summary_stats, results='asis', echo=FALSE}
 
 
 x_vars <- strsplit(
@@ -297,7 +298,9 @@ fit_models_year <- function(
       refLevel = "Inc1"
     )
   )
-
+  # ==================================================
+  # Return results
+  # ==================================================
   list(
     year = yr,
     binary_models = logit_models,
@@ -343,6 +346,31 @@ all_models <- fit_models(
 
 ```
 
+## Equation of interest
+
+The following is the equation of interest.  Here the equations for the individual income categories are presented. The multinational logit equations would be the same except that the lefthand side would read:
+
+$$ log\frac{E(Inc_k)}{1−E(Inc_K)} $$
+
+Where $k$ is the category in question and $K$ is the omitted category (Income category 1 in this case).
+
+
+```{r econometrics_equasions, results='asis', echo=FALSE}
+
+eqs_2019 <- lapply(
+  names(all_models$`2019`$binary_models),
+  function(cat) {
+    extract_eq(
+      all_models$`2019`$binary_models[[cat]]
+    )
+  }
+)
+
+names(eqs_2019) <- names(all_models$`2019`$binary_models)
+ 
+eqs_2019
+
+```
 
 # Coefficient tables
 
@@ -352,6 +380,10 @@ These tables should therefore serve mostly as a sanity check to ensure our model
 
 ```{r model_results, echo=FALSE, warning=FALSE}
 ## produce tables
+
+
+
+
 
 modelsummary(all_models$`2024`$binary_models, 
              stars = TRUE,
@@ -462,7 +494,7 @@ datasummary_df(
   )
 )
 
- 
+
 
 ```
 
