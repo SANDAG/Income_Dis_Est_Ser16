@@ -6,7 +6,7 @@ date: "2026-11-17"
 
 ```{r setup}
 knitr::opts_chunk$set(echo = TRUE)
-
+#Test
 library(ipumsr)      # used to read IPUMS extracts
 #library(plyr)        # used for ddply to calculate some within HH variables
 library(dplyr)       # used for data-cleaning and filtering
