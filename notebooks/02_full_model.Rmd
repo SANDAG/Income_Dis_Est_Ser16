@@ -350,7 +350,7 @@ all_models <- fit_models(
 
 The following is the equation of interest.  Here the equations for the individual income categories are presented. The multinational logit equations would be the same except that the lefthand side would read:
 
-$$ log\frac{E(Inc_k)}{1−E(Inc_K)} $$
+$$ log \left( \frac{E(Inc_k)}{1−E(Inc_K)} \right)$$
 
 Where $k$ is the category in question and $K$ is the omitted category (Income category 1 in this case).
 

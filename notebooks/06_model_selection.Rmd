@@ -1,7 +1,7 @@
 ---
 title: "06_model_selection"
 output: html_document
-date: "2026-11-19"
+date: "`r format(Sys.time(), '%d/%m/%y')`"
 params:
   years: ["2019", "2022", "2024"]
   models: ["logit", "mlogit", "ppo", "bespoke"]

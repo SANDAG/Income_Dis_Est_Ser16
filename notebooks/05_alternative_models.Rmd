@@ -1,7 +1,7 @@
 ---
 title: "05_alternative_models"
 output: html_document
-date: "2026-11-24"
+date: "`r format(Sys.time(), '%d/%m/%y')`"
 params:
   years: ["2019", "2022", "2024"]
   reg_years: ["2019", "2024"]

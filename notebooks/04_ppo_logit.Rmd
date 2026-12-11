@@ -1,6 +1,6 @@
 ---
 title: "04_ppo_logit"
-date: "2026-11-19"
+date: "`r format(Sys.time(), '%d/%m/%y')`"
 output: html_document
 params:
   years: [2019, 2022, 2024]
@@ -11,7 +11,8 @@ params:
     "2019" = FALSE ~ 1 +  LF + ChildPresent,
     "2024" = FALSE ~ 1 +  LF + ChildPresent
     )
-
+  cut_points:
+    value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, 300000, 500000, 700000, 900000, Inf)
 
 knit: (function(input, ...) {
     cfg <- yaml::read_yaml("../config/local.yml");
@@ -26,7 +27,15 @@ knit: (function(input, ...) {
   })
 ---
 
+## The partial proportional odds model
 
+The previous models (logit and multinational logit), each assign households to income categories.  The partial proportional odds (PPO) model does the same but uses the ordering of income categories in the regression (e.g $0 \lt Inc_1 \lt Inc_2 \lt ... \lt Inc_{K-1} \lt 1$ ).  This is similar to ordinal regression analysis, except that the PPO model can allow betas and intercepts to vary by income category.  This is a cumulative probability model so the probability of each income category is calculated as:
+
+$$ P(Y_i \gt K) = \frac{exp(\alpha_j+X_i\beta + Z_i \gamma_j)}{1+exp(\alpha_j+X_i\beta + Z_i \gamma_k)}, k = 1,2...,K-1$$
+
+Where $\beta$ are the coefficients that are redistricted to be common (parallel) across all income categories.  Where $\gamma_k$ are the coefficients that are allowed to vary by each category $k$.  At one extreme, allowing all coefficients to vary results in a situation similar to a multinational logit, while the other, where all coefficients are forced to be parallel, is similar to an ordinal regression model. Individual probability can be recovered by subtracting the cumulative probability of the next lowest category from the category of interest. The cumulative probability of the final category is assumed to be 1. 
+
+In a practical sense, enforcing parallel coefficients means assuming that a variable has the same impact in log-odds on moving between low categories as it does on moving between high categories.  Take for example labor-force participation.  If it is held parallel, then the log-odds (but not probability) of household income moving from \$14,999 to \$15,000 are the same as the log-odds moving from \$149,999 to \$150,000.  This workbook contains both a statistical and visual test to determine which variables should be held parallel or not, but other demands such as data sparsity result in the ``correct'' model being a matter of informed choice, not purely test statistics.  
 
 
 
@@ -54,7 +63,7 @@ library(knitr)
 
 x_vector <- params$x_vector
  
-
+cut_points <- params$cut_points
 
 
 ppo_specs <- params$ppo_specs 
@@ -137,6 +146,12 @@ ACS_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
 
+# update this to dynamically adjust and order
+  ACS_all$IncCat <- ordered(
+    ACS_all$IncCat,
+    levels = paste0("Inc", 1:14)
+  )
+
  
  
 
@@ -145,7 +160,7 @@ ACS_1year_dis <-read.csv(file.path(input_dis))
 
 ## Cross tabulation of variables 
 
-The purpose of this section is to look at the cross tabulation of independent variables by income category.  When selecting variables to either be parallel or allowed to vary freely, we are looking for variables that have good coverage across most of their range.  That is to say, there is a balanced of observations across each of the income categories. 
+The purpose of this section is to look at the cross tabulation of independent variables by income category.  When selecting variables to either be parallel or allowed to vary freely, we are looking for variables that have good coverage across most of their range.  That is to say, there is a balanced of observations across each of the income categories.  If observations are sparse in one category the model can fail to converge or the non parallel slopes can be be very different from their adjacent categories which can result in negative probabilities (the probability of belonging to class $k$ being less than zero).  This also allows us to search for if any of our income brackets are particularly small.  Un-weighted observations are more relevant here but weighted tables give a sense of how many households are being represented by the sample.  
 
 ```{r cross_tabs, echo=FALSE, results='asis'}
 
@@ -279,18 +294,18 @@ invisible(
 ## Test which variables do or do not meet parallel lines assumption.
 
 
-The goal here is to test the Partial Proportional Odds Model (PPO).  This model allows you
-to take advantage of the fact that you have ordinal data for variables which
-meet the parallel lines assumption, and let them vary randomly for the variables
-which do not meet that assumption. In order to test if we should use a PPO
-we would normally use a Brant Test.  That test effectively looks at if the coefficients
-(B) are close enough in the separate logistic models to have parallel slopes
-after accounting for difference from sampling. However we have a complex survey
-design featuring stratification which does not line up with the random sampling
-assumption in the Brant test. This modification of the Brant test which uses
-R's survey package to introduce the sampling weights.  The blog post detailing it
-can be found here https://notstatschat.rbind.io/2023/02/09/checking-proportionality-of-odds/
+The goal here is to have a more formalized test of which variables should be allowed to freely vary. The general rule of all of these tests is to see if the coefficients are different when allowed to vary independently than when they are forced to be parallel.  If they are all more or less the same anyways, then forcing them to be parallel increases the statistical power of the model.  If they are very dissimilar, then forcing them to be parallel can result in incorrect coefficients. 
 
+There are two parts to these tests.  One is a visual inspection.  Here we are looking at the behavior of the coefficients for each income category. If they are very discontinuous with point estimates being outside the error bars of other estimates, then this is a good candidate parallel be non-parallel.  If they are fairly consistent they should be parallel. 
+
+The second test is slightly more formal and is known as a Brant Test.  The logic is the same it just uses a chi squared test statistic to confirm or reject the parallel trends. The null hypothesis is that the parallel and non parallel coefficients are the same, so rejecting the null (small p value) suggests the coefficient should be allowed to vary by income category. 
+
+It should be noted that for a large data set with survey weights such as this, the Brant test is very anti-conservative.  That means it is very willing to reject the null of parallel coefficients.  Both the visual and the Brant test are modified for the survey package based on the following blog post  https://notstatschat.rbind.io/2023/02/09/checking-proportionality-of-odds/ .
+
+Based on both tests, we fail to reject treating SEX as parallel, with AGE also seeming like a good candidate.  Meanwhile the variables Labor Force, ChildPresent, Senior Present, and HHSize are good candidates to be non-parallel. Including all of them results in negative probabilities and non-convergence of the model. Looking at the cross tabulation tables, HHSize has uneven representation across income categories, and SeniorPresent is poorly weighted at the upper ends of the income distributions.  Enforcing parallel trends on these two variables and allowing Labor Force and ChildPresent to vary by income category does converge so this was the final model chosen.  These terms can be adjusted in the preamble under the ppo_specs list.  Anything included in the list will be allowed to vary freely. 
+
+
+ 
 ## PPO Brant test 
 
 ```{r, echo=FALSE}
@@ -705,6 +720,10 @@ for (yr in names(brant_plots)) {
 ```
 
 
+## Regression results
+
+Below are tables with the regression results. As in the other models these coefficients are log-odds not probabilities, but they give a sense of the relative importance of terms to each income category.  The column Type indicates if the variable was held constant for each income category (Parallel) or not (Non-Parallel).  Note that there are no estimates for the final income category, $K$, because this is a cumulative probability.  The eventual probability of belonging to that category is $1- P(Y_i \gt Inc_{K-1} )$. 
+
 ```{r regressions, echo=FALSE}
 
 
@@ -817,85 +836,418 @@ model_results <- setNames(
 )
 
 
-modelsummary(model_results$`2019`$ppo_model, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value"), title = "2019 PPO model")
-modelsummary(model_results$`2024`$ppo_model, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value"), title = "2024 PPO model")
+
+
+
+#modelsummary(model_results$`2019`$ppo_model, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value"), title = "2019 PPO model")
+#modelsummary(model_results$`2024`$ppo_model, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value"), title = "2024 PPO model")
 
 ```
 
 
+```{r coeftables, results='asis'}
+
+create_ppo_table <- function(
+  model_results,
+  year,
+  data = ACS_all
+) {
+
+  est <- modelsummary::get_estimates(
+    model_results[[as.character(year)]]$ppo_model
+  )
+
+  income_cats <- levels(
+    data %>%
+      filter(YEAR == year) %>%
+      pull(IncCat)
+  )
+
+  income_cats <- income_cats[-length(income_cats)]
+
+  coef_table <- est %>%
+    mutate(
+      stars = case_when(
+        p.value < 0.001 ~ "***",
+        p.value < 0.01  ~ "**",
+        p.value < 0.05  ~ "*",
+        TRUE ~ ""
+      ),
+      estimate_star = paste0(
+        sprintf("%.3f", estimate),
+        stars
+      )
+    )
+
+  non_parallel <- coef_table %>%
+    filter(grepl(":", term)) %>%
+    tidyr::extract(
+      term,
+      into = c("Coefficient", "Threshold"),
+      regex = "(.+):(\\d+)$"
+    ) %>%
+    mutate(
+      IncCat = paste0(
+        "Inc",
+        as.numeric(Threshold)
+      ),
+      Type = "Non-Parallel"
+    ) %>%
+    dplyr::select(
+      Coefficient,
+      Type,
+      IncCat,
+      estimate_star
+    ) %>%
+    pivot_wider(
+      names_from = IncCat,
+      values_from = estimate_star
+    )
+
+  parallel <- coef_table %>%
+    filter(!grepl(":", term)) %>%
+    mutate(
+      Coefficient = term,
+      Type = "Parallel"
+    ) %>%
+    rowwise() %>%
+    mutate(
+      tmp = list(
+        setNames(
+          rep(
+            estimate_star,
+            length(income_cats)
+          ),
+          income_cats
+        )
+      )
+    ) %>%
+    tidyr::unnest_wider(tmp) %>%
+    ungroup() %>%
+    dplyr::select(
+      Coefficient,
+      Type,
+      all_of(income_cats)
+    )
+
+  final_table <- bind_rows(
+    non_parallel,
+    parallel
+  ) %>%
+    dplyr::select(
+      Coefficient,
+      Type,
+      all_of(income_cats)
+    )
+
+datasummary_df(
+  final_table,
+  title = paste(
+    "Partial Proportional Odds Model",
+    year
+  ),
+  notes = list(
+    "Non-Parallel coefficients vary across thresholds.",
+    "Parallel coefficients are constrained to be identical across thresholds.",
+    "* p < 0.05, ** p < 0.01, *** p < 0.001"
+  ),
+  output = "markdown"
+)
+}
 
 
-<!-- ```{r run_models, echo=FALSE} -->
-<!-- ## based on the visual test and confirming with the Brant test, we modify the  -->
-<!-- ## model.  The formula remains the same but under family we add the option -->
-<!-- ## parallel = TRUE ~ and follow with the variables that should be treated -->
-<!-- ## as having a parallel trend with the syntax ~ X1+X2+...+Xn where X are our   -->
-<!-- ## parallel variables.  We can flip this to parallel = FALSE and then specify  -->
-<!-- ## the non-parallel variables instead if there are many of them -->
 
-<!-- ACS_1year_2019 <- ACS_all %>% -->
-<!--   filter(YEAR==2019) -->
+for (yr in reg_years) {
 
-<!-- ACS_1year_2024 <- ACS_all %>% -->
-<!--   filter(YEAR==2024) -->
+  cat(
+    paste0(
+      "\n\n## PPO Model Results - ",
+      yr,
+      "\n\n"
+    )
+  )
 
+  print(
+    create_ppo_table(
+      model_results = model_results,
+      year = yr
+    )
+  )
 
-<!-- Weighted_IPUMS_19 <-as_survey(ACS_1year_2019, id=CLUSTER, -->
-<!--                            weights=HHWT, -->
-<!--                            strata=STRATA, -->
-<!--                            nest=TRUE) -->
-
-<!-- Weighted_IPUMS_24 <-as_survey(ACS_1year_2024, id=CLUSTER, -->
-<!--                            weights=HHWT, -->
-<!--                            strata=STRATA, -->
-<!--                            nest=TRUE) -->
+}
 
 
+```
+ 
+ Based on the above tables we can see that allowing Labor Force (LF) and ChildPresent to vary by income category was a good decision, as the log odds are not linear. 
+ 
+ ## Marginal effects on probability for income categories
+ 
+ It is far easier to understand how to assess the marginal effect of an variable in probability space than in log-odds space.  However, while these models are linear in log-odds space, they are non-linear in probability space.  As a  result the normal approach is to calculate the marginal effects by holding variables constant at their means and then varying one variable of interest at a time.  For example we could take the mean household int terms of size, age, likelihood of a senior present, etc, and calculate the probabilities of belong to an income category with LF set to 1 and set to 0 to understand how the head of the household being in the labor-force impacts the probability of belonging to a specific category.  Below are tables which do just that. 
+ 
+ 
+ 
+ 
+```{r marginal_effects, results='asis' }
+#Income label lookup
 
-<!-- ppo_model_19 <- svy_vglm( -->
-<!--   formula = formula, -->
-<!--   family = cumulative(link = "logitlink", parallel = TRUE ~ -1+ SEX), -->
-<!--   design = Weighted_IPUMS_19 -->
-<!-- ) -->
+income_labels <- c(
 
-<!-- ppo_model_24 <- svy_vglm( -->
-<!--   formula = formula, -->
-<!--   family = cumulative(link = "logitlink", parallel = TRUE ~ -1+ SEX), -->
-<!--   design = Weighted_IPUMS_24 -->
-<!-- ) -->
+  paste0("< ", scales::comma(cut_points[2])),
 
-<!-- ## to do, create an un-stacked model summary table for easy viewing.   -->
-<!-- ## log-odds presented here not easy to interpret anyways so this is a low priority  -->
+  paste0(
+    scales::comma(cut_points[2:(length(cut_points) - 2)]),
+    " - < ",
+    scales::comma(cut_points[3:(length(cut_points) - 1)])
+  ),
 
-<!-- modelsummary(ppo_model_19, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value")) -->
-<!-- modelsummary(ppo_model_24, stars = TRUE, statistic = c("SE" = "std.error", "p" = "p.value")) -->
+  paste0(
+    scales::comma(cut_points[length(cut_points) - 1]),
+    "+"
+  )
 
-<!-- ``` -->
-<!-- ## Input the observed ACS sample mean and predict based on the PPO model -->
+)
 
-<!-- ```{r predict_means, echo=FALSE} -->
-
-<!-- ppo_probs_19 <- predict( -->
-<!--   ppo_model_19, -->
-<!--   newdata = ACS_1year_means, -->
-<!--   type = "response" -->
-<!-- ) -->
+names(income_labels) <- paste0(
+  "Inc",
+  seq_along(income_labels)
+)
 
 
-<!-- pred_ppo_2019 <- as.data.frame(ppo_probs_19) %>% -->
-<!--   mutate(YEAR = ACS_1year_means$YEAR) %>% -->
-<!--   relocate(YEAR) -->
+## ==========================================================
+## Helper
+## ==========================================================
+
+parse_x_vector <- function(x_vector) {
+
+  strsplit(
+    x_vector,
+    "\\+"
+  )[[1]] |>
+    trimws()
+
+}
+
+## ==========================================================
+## Marginal effects / predicted probabilities
+## ==========================================================
+
+create_marginal_effects_table <- function(
+    year,
+    model_results,
+    ACS_means,
+    x_vector
+) {
+
+  ppo_model <- model_results[[as.character(year)]]$ppo_model
+
+  means_row <- ACS_means %>%
+    dplyr::filter(YEAR == year)
+
+  x_vars <- parse_x_vector(x_vector)
+
+  continuous_vars <- c(
+    "HHSize",
+    "AGE"
+  )
+
+  binary_vars <- setdiff(
+    x_vars,
+    continuous_vars
+  )
+
+  non_parallel_vars <- attr(
+    terms(
+      model_results[[as.character(year)]]$ppo_spec
+    ),
+    "term.labels"
+  )
+
+  ## ------------------------------------------
+  ## HHSize
+  ## ------------------------------------------
+
+  hhsize_results <- bind_rows(
+
+    lapply(1:5, function(val) {
+
+      newdata <- means_row
+      newdata$HHSize <- val
+
+      probs <- predict(
+        ppo_model,
+        newdata = newdata,
+        type = "response"
+      )
+
+      tibble(
+        Variable = "HHSize",
+        Parallelity = ifelse(
+          "HHSize" %in% non_parallel_vars,
+          "Non-Parallel",
+          "Parallel"
+        ),
+        Value = paste0("HHSize=", val),
+        IncomeCategory = colnames(probs),
+        Effect = as.numeric(probs)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## AGE
+  ## ------------------------------------------
+
+  age_results <- bind_rows(
+
+    lapply(seq(20, 90, 10), function(val) {
+
+      newdata <- means_row
+      newdata$AGE <- val
+
+      probs <- predict(
+        ppo_model,
+        newdata = newdata,
+        type = "response"
+      )
+
+      tibble(
+        Variable = "AGE",
+        Parallelity = ifelse(
+          "AGE" %in% non_parallel_vars,
+          "Non-Parallel",
+          "Parallel"
+        ),
+        Value = paste0("Age=", val),
+        IncomeCategory = colnames(probs),
+        Effect = as.numeric(probs)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## Binary variables
+  ## ------------------------------------------
+
+  binary_results <- bind_rows(
+
+    lapply(binary_vars, function(v) {
+
+      data0 <- means_row
+      data1 <- means_row
+
+      data0[[v]] <- 0
+      data1[[v]] <- 1
+
+      pred0 <- predict(
+        ppo_model,
+        newdata = data0,
+        type = "response"
+      )
+
+      pred1 <- predict(
+        ppo_model,
+        newdata = data1,
+        type = "response"
+      )
+
+      me <- pred1 - pred0
+
+      tibble(
+        Variable = v,
+        Parallelity = ifelse(
+          v %in% non_parallel_vars,
+          "Non-Parallel",
+          "Parallel"
+        ),
+        Value = "1 - 0",
+        IncomeCategory = colnames(me),
+        Effect = as.numeric(me)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## Combine results
+  ## ------------------------------------------
+
+  results_wide <- bind_rows(
+    hhsize_results,
+    age_results,
+    binary_results
+  ) %>%
+    tidyr::pivot_wider(
+      names_from = IncomeCategory,
+      values_from = Effect
+    ) %>%
+    dplyr::arrange(
+      Parallelity,
+      Variable,
+      Value
+    )
+  
+results_wide <- results_wide %>%
+  dplyr::rename_with(
+    ~ income_labels[.x],
+    .cols = any_of(names(income_labels))
+  )
+
+  datasummary_df(
+    results_wide,
+    title = paste(
+      "Marginal Effects / Predicted Probabilities",
+      year
+    ),
+    notes = list(
+      "Binary variables are discrete changes from 0 to 1.",
+      "HHSize reported at values 1 through 5.",
+      "AGE reported at values 20 through 90 by tens.",
+      "All remaining covariates held at weighted means.",
+      "Parallelity indicates whether the variable was constrained in the PPO model."
+    ),
+    output = "markdown"
+  )
+
+}
 
 
-<!-- ppo_probs_24 <- predict( -->
-<!--   ppo_model_24, -->
-<!--   newdata = ACS_1year_means, -->
-<!--   type = "response" -->
-<!-- ) -->
 
-<!-- pred_ppo_2024 <- as.data.frame(ppo_probs_24) %>% -->
-<!--   mutate(YEAR = ACS_1year_means$YEAR) %>% -->
-<!--   relocate(YEAR) -->
+## ==========================================================
+## Generate tables for all PPO years
+## ==========================================================
+
+for (yr in reg_years) {
+
+  cat(
+    paste0(
+      "\n\n## Marginal Effects - ",
+      yr,
+      "\n\n"
+    )
+  )
+
+  print(
+    create_marginal_effects_table(
+      year = yr,
+      model_results = model_results,
+      ACS_means = ACS_means,
+      x_vector = x_vector
+    )
+  )
+
+}
+```
+ 
+ 
+```{r clean_up_memory, echo=FALSE}
+rm(list = ls()) 
+```
 
 
 <!-- ``` -->
