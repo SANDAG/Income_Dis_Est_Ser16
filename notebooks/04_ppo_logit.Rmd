@@ -985,7 +985,14 @@ for (yr in reg_years) {
  
  It is far easier to understand how to assess the marginal effect of an variable in probability space than in log-odds space.  However, while these models are linear in log-odds space, they are non-linear in probability space.  As a  result the normal approach is to calculate the marginal effects by holding variables constant at their means and then varying one variable of interest at a time.  For example we could take the mean household int terms of size, age, likelihood of a senior present, etc, and calculate the probabilities of belong to an income category with LF set to 1 and set to 0 to understand how the head of the household being in the labor-force impacts the probability of belonging to a specific category.  Below are tables which do just that. 
  
- 
+The marginal effects for binary variables are easy enough to understand. Let's take ChildPresent in the year 2024, and income category 1, which is less than 15k.  
+$$ P(Y_i \lt 15,000 | ChidPresent = 1)  - P(Y_i \lt 15,000 | ChidPresent = 0) $$
+
+So the probability that a household with mean characteristics has HH income less than \$15,000 and has a child in the household, minus the same except ChildPresent is set to zero.  The difference is the marginal effect on the average household of having a child.  In this case such households are 2\% more likely to be in this income category.  Laborforce is slightly less intuitive, if only because the sign is flipped.  Households with average characteristics and a head of household who is in the labor-force have a difference in probability of having household income below \$15,000 than similar households where the head of household is not in the labor force. Relatedly the probabilities of being in a higher income category increase if the head of household is in the labor-force, until the very highest income categories where being in the labor-force or not has no impact on the probability of belonging, perhaps because such households have significant non-employment income. 
+
+For continuous predictors, interpretation is harder.   Each should still be read as the probability of belonging to a given category if everything else is at the average except for the continuous variable which is at a specific level.  Technically it is the marginal effect on probability for a small change around that value.  So the effect of an additional year of age for the head of household on being in a lower income category is more pronounced for households with young heads of household (age = 20) then for ones with older head of households (AGE=90).   In this case I chose 10 year increments for AGE, and the most common household size increments for HHSize.  
+
+The marginal effects presented here are both to think about how changes in demographics might shift our predictions in the future as well as a sanity check that the probabilities are being moved in resonable directions by our varriables.  
  
  
 ```{r marginal_effects, results='asis' }
