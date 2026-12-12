@@ -95,7 +95,13 @@ for (yr in years) {
 }
 
 
+# filepath for EF forecasts
 
+ef_estimates <-file.path(
+  cfg$paths$input_dir,
+  cfg$EF$EF_data_dir,
+  cfg$EF$input_forecast_means
+)
 
 ```
 
@@ -117,14 +123,17 @@ ACS_all <- bind_rows(
 # Load the means and distribution data which covers all years
 ACS_means <-read.csv(file.path(input_means))
 
+
+EF_Estimates <- read.csv(file.path(ef_estimates)) 
+
 # this is just a placeholder, the actual EF data should go here when it has been pulled
 #if this has not been updated from duplicating existing means DO NOT use it as final
-n <- 3
-EF_Estimates <- bind_rows(replicate(n, ACS_means, simplify = FALSE))
-
-EF_Estimates <- EF_Estimates %>% 
-  mutate(YEAR =  rep(forecast_years, length.out = n())) %>%
-  filter (! duplicated(YEAR))
+# n <- 3
+# EF_Estimates <- bind_rows(replicate(n, ACS_means, simplify = FALSE))
+# 
+# EF_Estimates <- EF_Estimates %>% 
+#   mutate(YEAR =  rep(forecast_years, length.out = n())) %>%
+#   filter (! duplicated(YEAR))
 
 print("The estimated means (currently a placeholder")
 print(EF_Estimates)
@@ -134,7 +143,7 @@ print(EF_Estimates)
 
 REMI_data <- data.frame(
   YEAR = forecast_years,
-  inc_growth = c(0.0210, 0.0209, 0.0200, 0.0197, 0.0194, 0.0185, 0.0176, 0.0176)
+  inc_growth = c(0.0210, 0.0209, 0.0200, 0.0197, 0.0194, 0.0185, 0.0176)
 )
 
 print("The REMI real income grown (reused from series 15")

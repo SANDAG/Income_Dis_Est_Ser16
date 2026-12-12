@@ -59,10 +59,10 @@ file_pred_mean_base <- file.path(
 ```
 
 
+
+
+```{r load_data, echo=FALSE}
 ## Load the data
-
-```{r}
-
 # load predictions
 
 hh_base_pred <-readRDS(file_pred_hh_base)
@@ -79,9 +79,11 @@ ACS_1year_dis <-read.csv(file.path(input_dis))
 ```
 
 
-## Calculate the RMSE and RPS of individual HH
-```{r}
- 
+## RMSE and RPS for individual households
+
+This table calculates the Root Mean Squared Error and Ranked Propensity Scores for individual households.  That means it takes the households for out of sample years and runs them through the coefficients in the model.  For RPS, it then takes the highest probability category and selects that as the predicted category for that household, then calculates a cumulative error term for the various income category levels.  For the RMSE, it averages the probability scores of all the households and compares that to the true proprotion of the distibution for that year.  
+```{r household_RMSE_RPS, echo=FALSE}
+ ## Calculate the RMSE and RPS of individual HH
 
 ##helper function that calculates ranked probability scores
 
@@ -187,11 +189,13 @@ alt_dist_metrics
 
 ```
 
+## RMSE at means
+
+The following takes the model coefficients, feeds in the mean household characteristics for each out of sample year, and then calculates the RMSE of the mean household compared to the observed probabilities of households being in given income brackets.  This mirrors the process we do for the forecasting model. 
+
+```{r mean_RMSE}
 
 ## Calculate the RMSE of the mean predictions 
-```{r}
-
-
 
 model_list <- list()
 
@@ -327,11 +331,14 @@ model_RMSE_gen <- function(inputs) {
  datasummary_df(rmse_results)
 ```
 
-# bar graphs
-```{r}
+# Bar graphs
+
+These bar-graphs provide a visual representation of the predicted vs observed numbers of households for each model for each year. 
+```{r bar_graphs}
 
 
-ggplot(joined_models_alt %>% filter(model == "logit"),
+ggplot(joined_models_alt 
+       %>% filter(model == "logit"),
        aes(x = IncCat)) +
 
   geom_col(aes(y = predicted_HH),
@@ -383,9 +390,11 @@ ggplot(joined_models_alt,
 ```
 
 
-## Run chi squared tests on the distributions 
+## Chi squared tests on the distributions 
 
-```{r}
+This tests if any of the models accurartly predicted the out of sample distirbtuion.  In general they will likely all fail as the chi-squared test is fairly sensitive, but it is worth running to check. 
+
+```{r chisquared}
 
 # Chi-squared test compares the two distributions.  The test stat formula is
 # Sum_{i=1}^n (Oi-Ei)^2/Ei

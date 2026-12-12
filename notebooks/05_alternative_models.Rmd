@@ -9,8 +9,8 @@ params:
   
   x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
   ppo_specs: !r list(
-    "2019" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent,
-    "2024" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent
+    "2019" = FALSE ~ 1 +  LF + ChildPresent + SeniorPresent,
+    "2024" = FALSE ~ 1 +  LF + ChildPresent + HHSize + SeniorPresent 
     )
   
   run_alt: FALSE
