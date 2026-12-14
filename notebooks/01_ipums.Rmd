@@ -282,7 +282,8 @@ ACS_list <- lapply(
     process_ipums(
       yr = yr,
       cpi_value = cpi[as.character(yr)],
-      target_cpi = target_cpi
+      target_cpi = target_cpi,
+      cut_points = cut_points
     )
   }
 )
