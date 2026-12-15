@@ -4,17 +4,27 @@ output: html_document
 date: "`r format(Sys.time(), '%d/%m/%y')`"
 params:
   years: ["2019", "2022", "2024"]
+  model_years: [2019, 2024]
   models: ["logit", "mlogit", "ppo", "bespoke"]
+knit: (function(input, ...) {
+    cfg <- yaml::read_yaml("../config/local.yml");
+    dir.create(cfg$paths$output_reports_dir, showWarnings = FALSE, recursive = TRUE);
+    rmarkdown::render(
+      input,
+      output_dir = cfg$paths$output_reports_dir,
+      output_file = cfg$Reports$model_selection_report,
+      intermediates_dir = tempdir(),
+      envir = globalenv()
+    )
+  })
 ---
-
-
-
 
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 
-library("dplyr") # data cleaning and handling
+library("tidyverse") # data cleaning and handling
+library("modelsummary") 
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
@@ -81,7 +91,22 @@ ACS_1year_dis <-read.csv(file.path(input_dis))
 
 ## RMSE and RPS for individual households
 
-This table calculates the Root Mean Squared Error and Ranked Propensity Scores for individual households.  That means it takes the households for out of sample years and runs them through the coefficients in the model.  For RPS, it then takes the highest probability category and selects that as the predicted category for that household, then calculates a cumulative error term for the various income category levels.  For the RMSE, it averages the probability scores of all the households and compares that to the true proprotion of the distibution for that year.  
+This table calculates the Root Mean Squared Error and Ranked Propensity Scores for individual households. In all cases scores are based on predictions from years other than the year the regression coefficients were produced with.  That means it takes the households for out of sample years and runs them through the coefficients in the model to produce the probability of belonging to a given income bracket. This section then runs two tests on the resulting prediction, the Ranked Probability Score (RPS) and the Root Mean Squared Error (RMSE).
+
+Note that we mostly care about the ability to predict the mean household (below) but these average of individual scores can help inform how good our estimates are for individual households.
+
+The RPS is a cumulative error score with the following formula:
+
+$$RPS = \sum_{k=1}^{K-1} \left(\sum_{j=1}^K p_{j}-\sum_{j=1}^K o_j\right)^2 $$
+Given there are a total of $K$ income brackets, then for each observation $i$, and for each distinct income bracket, $j$, we take the square of the difference of the cumulative predicted probability for that category, $\sum p_j$, and the cumulative observed outcome, $\sum o_j$ for that observation. We then sum across the first $k-1$ categories to get the RPS for a single observation.  This table then takes the average of the RPS for each household.  Note that the RPS penalizes both uncertainty (evenly slitting probability across many categories) and incorrect answers.  It can range from 0 which indicates a perfect prediction with zero error, to $k-1$ where the model predicted wrong with 100\% certainty. 
+
+The RMSE is expressed as follows:
+
+$$ RMSE = \sqrt{\frac{1}{N}\sum_{i=1}^N(y_i-\hat y_i)^2} $$ 
+
+For each household, $i$, the RMSE is the square root of the average squared difference between the observed, $y_i$, and predicted $\hat y_i$ category.  In this case we assign all households to their highest predicted category and get a weighted predicted share of households that fit within each category.  Those predicted shares are then compared to the observed shares for each income category for that year. Here the RMSE will range from 0, perfectly predicted, to 1.  However 1 is only possible in extreme cases where all households are predicted to belong to a category where none are observed.  
+
+
 ```{r household_RMSE_RPS, echo=FALSE}
  ## Calculate the RMSE and RPS of individual HH
 
@@ -191,9 +216,9 @@ alt_dist_metrics
 
 ## RMSE at means
 
-The following takes the model coefficients, feeds in the mean household characteristics for each out of sample year, and then calculates the RMSE of the mean household compared to the observed probabilities of households being in given income brackets.  This mirrors the process we do for the forecasting model. 
+The following takes the model coefficients, feeds in the mean household characteristics for each out of sample years, and then calculates the RMSE of the mean household compared to the observed probabilities of households being in given income brackets.  In this case the share of predicted households is multiplied by the total number of observed households for that year.  The resulting RMSE is therefore denominated in households and should be read as how far off the average income bracket was from the observed number of households.  The test here is likely more informative for model selection as this mirrors the process we do for the forecasting model of predicting the shares based on the characteristics of the average household. 
 
-```{r mean_RMSE}
+```{r mean_RMSE, echo=FALSE}
 
 ## Calculate the RMSE of the mean predictions 
 
@@ -333,37 +358,21 @@ model_RMSE_gen <- function(inputs) {
 
 # Bar graphs
 
-These bar-graphs provide a visual representation of the predicted vs observed numbers of households for each model for each year. 
-```{r bar_graphs}
+These bar-graphs provide a visual representation of the predicted vs observed numbers of households for each model for each year based on the mean household prediction model.  The black lines are the observed number of households, while each bar is that model's predicted household number for that category. 
+```{r bar_graphs, echo=FALSE}
 
+##update this to cycle through the model years, put model year in title and that should be good
 
-ggplot(joined_models_alt 
-       %>% filter(model == "logit"),
-       aes(x = IncCat)) +
+distirbution_plot <- function(
+    yr,
+    data
+    )
+{
 
-  geom_col(aes(y = predicted_HH),
-           fill = "steelblue",
-           alpha = 0.7) +
+plot_data <- data %>%
+  filter(model_year==yr)
 
-  geom_line(aes(y = observed_HH,
-                group = 1),
-            color = "red",
-            linewidth = 1.2) +
-
-  geom_point(aes(y = observed_HH),
-             color = "red",
-             size = 3) +
-
-  labs(
-    x = "Income Category",
-    y = "Households",
-    title = "Predicted vs Observed Households (Logit)"
-  ) +
-
-  theme_minimal()
-
-
-ggplot(joined_models_alt,
+ggplot(data,
        aes(x = IncCat)) +
 
   geom_col(aes(y = predicted_HH,
@@ -386,15 +395,25 @@ ggplot(joined_models_alt,
   ) +
 
   theme_minimal()
+  
+}
+
+distirbution_plot(
+  years=model_years,
+  data = mean_alt_joined
+)
 
 ```
 
 
 ## Chi squared tests on the distributions 
 
-This tests if any of the models accurartly predicted the out of sample distirbtuion.  In general they will likely all fail as the chi-squared test is fairly sensitive, but it is worth running to check. 
+This tests if any of the models accurately predicted the out of sample distribution.  The test statistic is as follows:
+ $$ \chi^2 = \sum_{j=1}^K \frac{(O_j-E_j)^2}{E_j} $$ 
 
-```{r chisquared}
+Where $O_j$ is observed frequency for category $j$ and $E_j$ is expected or predicted frequency/share of households in income group $j$.  We can then take the test statistic, compare it to a $\chi^2$ distribution based on the number of observations as the degrees of freedom, and test if the observed distribution matches the predicted one    In general they will likely all fail as the chi-squared test is fairly sensitive, but it is worth running to check, and the scores themselves are also informative.  
+
+```{r chisquared, echo=FALSE}
 
 # Chi-squared test compares the two distributions.  The test stat formula is
 # Sum_{i=1}^n (Oi-Ei)^2/Ei
@@ -484,185 +503,5 @@ print("ppo chi-squared")
 print(results_ppo_2019)
 
 ```
-## Root mean squared errors calculation 
-```{r}
-
-
-
-years  <- c(2019,2024)
-models <- c("logit", "mlogit", "ppo", "bespoke")
-
-model_list <- list()
-
-## double loop across all models and all year
-for (yr in years) {
-  for (mdl in models) {
-    
-# creates a model x year list contain all input files all in wide format
-# also adds a model year and a model name column to each data frame
-    
-    model_list[[paste0(mdl, "_", yr)]] <-
-      get(paste0("predict_", mdl, "_HH", yr)) %>%
-      mutate(
-        model = mdl,
-        model_year = yr
-      )
-  }
-}
-
-# binds all the wide data frames together
-all_models <- bind_rows(model_list)
-
-#pivots them into a long data frame for regressions 
-all_models_long <-pivot_longer(
-  data = all_models,
-  cols = Inc1:Inc14,
-  names_to = "IncCat",
-  values_to = "predicted_HH"
-)
-
-# turns the observed distribution of HH data into a long data-frame
-observed_long <- pivot_longer(
-  data = ACS_1year_dis,
-  cols = Inc1:Inc14,
-  names_to = "IncCat",
-  values_to = "observed_HH"
-)
-
-# joins the observed data to the predicted
-joined_models <- all_models_long %>% right_join(observed_long, by=c("IncCat", "YEAR"))
-
-#restoring ordered factor nature to the ordered factor variable
-joined_models$IncCat <- ordered(joined_models$IncCat, levels = paste0("Inc", 1:14))
-
-
-#create a function to compare models
-
-constant_distirbution <- joined_models%>%
-  dplyr::select(-predicted_HH)
-
-constant_predict <- observed_long %>%
-  filter(YEAR==2019) %>%
-  rename(predicted_HH = observed_HH) %>%
-  dplyr::select(-YEAR)
-  
-
-constant_dis <-constant_distirbution %>% right_join(constant_predict, by=c("IncCat"))
-
  
-
-inputs_models <- list(
-  baseline = joined_models,
-  alternative = joined_models_alt,
-  constant_dis = constant_dis
-)
-
-
-model_RMSE_gen <- function(inputs) {
-
-  purrr::imap_dfr(
-    inputs,
-    function(df, dataset_name) {
-
-      df %>%
-        filter(model_year != YEAR) %>%
-        mutate(
-          sq_error = (predicted_HH - observed_HH)^2
-        ) %>%
-        group_by(model) %>%
-        summarise(
-          mean_sq_error = mean(sq_error, na.rm = TRUE),
-          .groups = "drop"
-        ) %>%
-        mutate(
-          RMSE = sqrt(mean_sq_error),
-          dataset = dataset_name
-        ) %>%
-        dplyr::select(
-          dataset,
-          model,
-          RMSE
-        )
-
-    }
-  ) %>%
-    rename(Model = model)
-}
-
-
-# Joined_models_OOS <- joined_models%>%
-#   filter_out(model_year==YEAR) %>%
-#   group_by(model, IncCat) %>%
-#   summarise(predicted_HH = mean(predicted_HH),
-#             observed_HH = mean(observed_HH))
-#  
-# 
-#  #Root mean squared error calculation 
-#  joined_models_RMSE <- joined_models %>%
-#    mutate(sq_error = (predicted_HH - observed_HH)^2) %>%
-#    filter_out(model_year==YEAR) %>%
-#    group_by(model) %>%
-#    summarise(mean_sq_error= mean(sq_error)) %>%
-#    mutate(RMSE = sqrt(mean_sq_error)) %>%
-#    select(model, RMSE) %>%
-#    rename(Model = model)
- 
- rmse_results <- model_RMSE_gen(inputs_models)
- 
- datasummary_df(rmse_results)
-```
-# bar graphs
-```{r}
-
-
-ggplot(joined_models_alt %>% filter(model == "logit"),
-       aes(x = IncCat)) +
-
-  geom_col(aes(y = predicted_HH),
-           fill = "steelblue",
-           alpha = 0.7) +
-
-  geom_line(aes(y = observed_HH,
-                group = 1),
-            color = "red",
-            linewidth = 1.2) +
-
-  geom_point(aes(y = observed_HH),
-             color = "red",
-             size = 3) +
-
-  labs(
-    x = "Income Category",
-    y = "Households",
-    title = "Predicted vs Observed Households (Logit)"
-  ) +
-
-  theme_minimal()
-
-
-ggplot(joined_models_alt,
-       aes(x = IncCat)) +
-
-  geom_col(aes(y = predicted_HH,
-               fill = model),
-           position = position_dodge(width = 0.9)) +
-
-  geom_line(aes(y = observed_HH,
-                group = 1),
-            color = "black",
-            linewidth = 1.2) +
-
-  geom_point(aes(y = observed_HH),
-             color = "black",
-             size = 2.5) +
-
-  labs(
-    x = "Income Category",
-    y = "Households",
-    title = "Observed vs Predicted Households by Model"
-  ) +
-
-  theme_minimal()
-
-```
  

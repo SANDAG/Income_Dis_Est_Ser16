@@ -29,7 +29,7 @@ knit: (function(input, ...) {
 
 ## The partial proportional odds model
 
-The previous models (logit and multinational logit), each assign households to income categories.  The partial proportional odds (PPO) model does the same but uses the ordering of income categories in the regression (e.g $0 \lt Inc_1 \lt Inc_2 \lt ... \lt Inc_{K-1} \lt 1$ ).  This is similar to ordinal regression analysis, except that the PPO model can allow betas and intercepts to vary by income category.  This is a cumulative probability model so the probability of each income category is calculated as:
+The previous models (logit and multinomial logit), each assign households to income categories.  The partial proportional odds (PPO) model does the same but uses the ordering of income categories in the regression (e.g $0 \lt Inc_1 \lt Inc_2 \lt ... \lt Inc_{K-1} \lt 1$ ).  This is similar to ordinal regression analysis, except that the PPO model can allow betas and intercepts to vary by income category.  This is a cumulative probability model so the probability of each income category is calculated as:
 
 $$ P(Y_i \gt K) = \frac{exp(\alpha_j+X_i\beta + Z_i \gamma_j)}{1+exp(\alpha_j+X_i\beta + Z_i \gamma_k)}, k = 1,2...,K-1$$
 
