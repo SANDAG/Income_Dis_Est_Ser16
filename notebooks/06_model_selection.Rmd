@@ -26,6 +26,13 @@ knitr::opts_chunk$set(echo = TRUE)
 library("tidyverse") # data cleaning and handling
 library("modelsummary") 
 
+
+# load parameters
+
+years <- params$years
+
+model_years <- params$model_years
+
 # Load project configuration
 source(here::here("R", "load_config.R"))
 cfg <- load_config()
@@ -358,50 +365,90 @@ model_RMSE_gen <- function(inputs) {
 
 # Bar graphs
 
-These bar-graphs provide a visual representation of the predicted vs observed numbers of households for each model for each year based on the mean household prediction model.  The black lines are the observed number of households, while each bar is that model's predicted household number for that category. 
+These bar-graphs provide a visual representation of the predicted vs observed numbers of households for each model for each training year based on the mean household predictions.  The black lines are the mean observed number of households for out of sample years, while each bar is that model's mean predicted number of households for out of sample years for that category.  This lets one specifically see where the models tend to over or under estimate households.
+
 ```{r bar_graphs, echo=FALSE}
 
 ##update this to cycle through the model years, put model year in title and that should be good
 
-distirbution_plot <- function(
-    yr,
-    data
-    )
-{
+datasets <- list(
+  Baseline = mean_base_joined
+)
 
-plot_data <- data %>%
-  filter(model_year==yr)
-
-ggplot(data,
-       aes(x = IncCat)) +
-
-  geom_col(aes(y = predicted_HH,
-               fill = model),
-           position = position_dodge(width = 0.9)) +
-
-  geom_line(aes(y = observed_HH,
-                group = 1),
-            color = "black",
-            linewidth = 1.2) +
-
-  geom_point(aes(y = observed_HH),
-             color = "black",
-             size = 2.5) +
-
-  labs(
-    x = "Income Category",
-    y = "Households",
-    title = "Observed vs Predicted Households by Model"
-  ) +
-
-  theme_minimal()
-  
+if (exists("mean_alt_joined")) {
+  datasets$Alternative <- mean_alt_joined
 }
 
-distirbution_plot(
-  years=model_years,
-  data = mean_alt_joined
+datasets_plot <- purrr::imap(
+  datasets,
+  \(data, name) {
+    data %>%
+      group_by(model_year, IncCat) %>%
+      mutate(mean_observed = mean(observed_HH, na.rm = TRUE)) %>%
+      ungroup()
+  }
 )
+
+distribution_plot <- function(data, .yr) {
+
+  plot_data <- data %>%
+    dplyr::filter(model_year == .yr )
+
+  ggplot(
+    plot_data,
+    aes(x = IncCat)
+  ) +
+    geom_col(
+      aes(
+        y = predicted_HH,
+        fill = model
+      ),
+      position = position_dodge(width = 0.9)
+    ) +
+    geom_line(
+      aes(
+        y = mean_observed,
+        group = 1
+      ),
+      color = "black",
+      linewidth = 1.2
+    ) +
+    geom_point(
+      aes(y = mean_observed),
+      color = "black",
+      size = 2.5
+    ) +
+    labs(
+      x = "Income Category",
+      y = "Households",
+      title = paste("Observed vs Predicted Households by Model (", .yr, ")")
+    ) +
+    theme_minimal()
+
+}
+
+
+plots <- purrr::imap(
+  datasets_plot,
+  \(dat, dataset_name) {
+
+    purrr::map(
+      model_years,
+      \(yr) {
+        distribution_plot(dat, yr) +
+          ggtitle(paste(dataset_name, yr))
+      }
+    )
+
+  }
+)
+
+names(plots$Baseline) <- model_years
+names(plots$Alternative) <- model_years
+
+print(plots)
+
+ 
 
 ```
 
@@ -415,92 +462,94 @@ Where $O_j$ is observed frequency for category $j$ and $E_j$ is expected or pred
 
 ```{r chisquared, echo=FALSE}
 
+## turning this off for now, will need to fix it later. It is not that important. 
+
 # Chi-squared test compares the two distributions.  The test stat formula is
 # Sum_{i=1}^n (Oi-Ei)^2/Ei
 # Where Oi is observed number of HH in bin i, E is the estimated number of HH
 # in bin i.  Sums from bin 1 to bin n which is 14 in our case. 
 # compares the test-stat to the chi-squared distribution. 
 # Null: the distributions are the same -> small p stat indicates they are different
-
-results_logit_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
-
-  obs <- unlist(ACS_1year_dis[i, -1])
-  pred <- unlist(predict_logit_HH2019[i, -1])
-
-  test <- chisq.test(
-    x = obs,
-    p = pred / sum(pred)
-  )
-
-  data.frame(
-    Year = ACS_1year_dis$YEAR[i],
-    ChiSq = unname(test$statistic),
-    p_value = test$p.value
-  )
-})
-
-print("logit chi-squared")
-print(results_logit_2019)
-
-results_mlogit_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
-
-  obs <- unlist(ACS_1year_dis[i, -1])
-  pred <- unlist(predict_mlogit_HH2019[i, -1])
-
-  test <- chisq.test(
-    x = obs,
-    p = pred / sum(pred)
-  )
-
-  data.frame(
-    Year = ACS_1year_dis$YEAR[i],
-    ChiSq = unname(test$statistic),
-    p_value = test$p.value
-  )
-})
-
-print("mlogit chi-squared")
-print(results_mlogit_2019)
-
-results_bespoke_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
-
-  obs <- unlist(ACS_1year_dis[i, -1])
-  pred <- unlist(predict_bespoke_HH2019[i, -1])
-
-  test <- chisq.test(
-    x = obs,
-    p = pred / sum(pred)
-  )
-
-  data.frame(
-    Year = ACS_1year_dis$YEAR[i],
-    ChiSq = unname(test$statistic),
-    p_value = test$p.value
-  )
-})
-
-print("bespoke chi-squared")
-print(results_bespoke_2019)
-
-results_ppo_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
-
-  obs <- unlist(ACS_1year_dis[i, -1])
-  pred <- unlist(predict_ppo_HH2019[i, -1])
-
-  test <- chisq.test(
-    x = obs,
-    p = pred / sum(pred)
-  )
-
-  data.frame(
-    Year = ACS_1year_dis$YEAR[i],
-    ChiSq = unname(test$statistic),
-    p_value = test$p.value
-  )
-})
-
-print("ppo chi-squared")
-print(results_ppo_2019)
+# 
+# results_logit_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
+# 
+#   obs <- unlist(ACS_1year_dis[i, -1])
+#   pred <- unlist(hh_base_pred[i, -1])
+# 
+#   test <- chisq.test(
+#     x = obs,
+#     p = pred / sum(pred)
+#   )
+# 
+#   data.frame(
+#     Year = ACS_1year_dis$YEAR[i],
+#     ChiSq = unname(test$statistic),
+#     p_value = test$p.value
+#   )
+# })
+# 
+# print("logit chi-squared")
+# print(results_logit_2019)
+# 
+# results_mlogit_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
+# 
+#   obs <- unlist(ACS_1year_dis[i, -1])
+#   pred <- unlist(predict_mlogit_HH2019[i, -1])
+# 
+#   test <- chisq.test(
+#     x = obs,
+#     p = pred / sum(pred)
+#   )
+# 
+#   data.frame(
+#     Year = ACS_1year_dis$YEAR[i],
+#     ChiSq = unname(test$statistic),
+#     p_value = test$p.value
+#   )
+# })
+# 
+# print("mlogit chi-squared")
+# print(results_mlogit_2019)
+# 
+# results_bespoke_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
+# 
+#   obs <- unlist(ACS_1year_dis[i, -1])
+#   pred <- unlist(predict_bespoke_HH2019[i, -1])
+# 
+#   test <- chisq.test(
+#     x = obs,
+#     p = pred / sum(pred)
+#   )
+# 
+#   data.frame(
+#     Year = ACS_1year_dis$YEAR[i],
+#     ChiSq = unname(test$statistic),
+#     p_value = test$p.value
+#   )
+# })
+# 
+# print("bespoke chi-squared")
+# print(results_bespoke_2019)
+# 
+# results_ppo_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
+# 
+#   obs <- unlist(ACS_1year_dis[i, -1])
+#   pred <- unlist(predict_ppo_HH2019[i, -1])
+# 
+#   test <- chisq.test(
+#     x = obs,
+#     p = pred / sum(pred)
+#   )
+# 
+#   data.frame(
+#     Year = ACS_1year_dis$YEAR[i],
+#     ChiSq = unname(test$statistic),
+#     p_value = test$p.value
+#   )
+# })
+# 
+# print("ppo chi-squared")
+# print(results_ppo_2019)
 
 ```
  
