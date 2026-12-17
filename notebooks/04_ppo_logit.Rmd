@@ -6,7 +6,7 @@ params:
   years: [2019, 2022, 2024]
   reg_years: [2019, 2024]
   
-  x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
+  x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+ChildPresent*HHSize"
   ppo_specs: !r list(
     "2019" = FALSE ~ 1 +  LF + ChildPresent + SeniorPresent,
     "2024" = FALSE ~ 1 +  LF + ChildPresent + HHSize + SeniorPresent 

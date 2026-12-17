@@ -25,7 +25,7 @@ knitr::opts_chunk$set(echo = TRUE)
 
 library("tidyverse") # data cleaning and handling
 library("modelsummary") 
-
+library("knitr")
 
 # load parameters
 
@@ -61,6 +61,11 @@ file_pred_mean_alt <- file.path(
     cfg$Predict$output_file_means_alternative_1year
   ) 
 
+file_formula_alt <-file.path(
+  cfg$paths$output_dir,
+  cfg$Predict$output_formula_alternative
+)
+
 ## file path for baseline models
 
 file_pred_hh_base <- file.path(
@@ -72,6 +77,11 @@ file_pred_mean_base <- file.path(
     cfg$paths$output_dir,
     cfg$Predict$output_file_means_baseline_1year
   ) 
+
+file_formula_base <-file.path(
+  cfg$paths$output_dir,
+  cfg$Predict$output_formula_baseline
+)
 
 ```
 
@@ -93,8 +103,34 @@ ACS_1year_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
 
+formula_alt <- readRDS(file_formula_alt)
+formula_base <- readRDS(file_formula_base)
+
 ```
 
+## Purpose
+
+This workbook is designed to compare different models (logit, mlogit, bespoke, and PPO), as well as different specifications of those models (for example by including interaction terms).  It relies on calculating various goodness-of-fit metrics for each of these models and specifications to select the one with the most predictive power.  The baseline specification is always based on the same five independent variables as series 15: 
+
+1. LF: Binary indicates if head of household is in the labor force
+2. Sex: Binary, indicated if the head of household is male
+3. AGE: Continuous variable, age of the head of household
+4. ChildPresent: Binary, variable indicates if there is a child in the household (does not need to be a direct relative of the head of household).
+5. SeniorPresent: Binary, indicates if there is a senior (someone over 65) in the household.
+6. HHSize: count of the number of people in the household. 
+
+In all cases we use the census definition of a household. 
+
+The current baseline specification as defined by the most recent run of the 05_alternative_models workbook is:
+
+`r deparse1(formula_base)`
+
+The current alternative specification as defined by the most recent run of the 05_alternative_models workbook is:
+
+
+`r deparse1(formula_alt)`
+
+All of the models and specifications were also run on both 2 019 (the year used for series 15) and 2024 (the most recent) data.  2022 data was used as out of sample data along with the year other than the one the model was run in (so 2024 is out of sample for 2019 and vice versa).  The series 16 models will ultimately be run off the 2024 data, but the inclusion of 2019 data allows for comparisons of how the model performs relative to the previous version. 
 
 ## RMSE and RPS for individual households
 
@@ -462,6 +498,58 @@ Where $O_j$ is observed frequency for category $j$ and $E_j$ is expected or pred
 
 ```{r chisquared, echo=FALSE}
 
+ chi_sq_results_alt <- mean_alt_joined %>%
+  group_by(model) %>%
+  group_split() %>%
+  map_dfr(\(dat) {
+
+    test <- chisq.test(
+      x = dat$observed_HH,
+      p = dat$predicted_HH / sum(dat$predicted_HH)
+    )
+
+    tibble(
+      model = first(dat$model),
+      chisq = unname(test$statistic),
+      df = unname(test$parameter),
+      p_value = test$p.value
+    )
+  })
+
+chi_sq_results_base <- mean_base_joined %>%
+  group_by(model) %>%
+  group_split() %>%
+  map_dfr(\(dat) {
+
+    test <- chisq.test(
+      x = dat$observed_HH,
+      p = dat$predicted_HH / sum(dat$predicted_HH)
+    )
+
+    tibble(
+      model = first(dat$model),
+      chisq = unname(test$statistic),
+      df = unname(test$parameter),
+      p_value = test$p.value
+    )
+  })
+
+ 
+
+knitr::kable(
+  chi_sq_results_base,
+  caption = "Results of $\\chi^2$ Test for Baseline Models"
+)
+
+
+
+knitr::kable(
+  chi_sq_results_alt,
+  caption = "Results of $\\chi^2$ Test for Alternative Models"
+)
+
+
+
 ## turning this off for now, will need to fix it later. It is not that important. 
 
 # Chi-squared test compares the two distributions.  The test stat formula is
@@ -552,5 +640,4 @@ Where $O_j$ is observed frequency for category $j$ and $E_j$ is expected or pred
 # print(results_ppo_2019)
 
 ```
- 
- 
+  

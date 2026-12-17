@@ -17,7 +17,7 @@ params:
   run_brant: TRUE
   run_baseline: TRUE
   
-  x_vector_alt: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
+  x_vector_alt: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+ChildPresent*SeniorPresent"
   ppo_specs_alt: !r list(
     "2019" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent,
     "2024" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent
@@ -1169,12 +1169,12 @@ fit_models_year <- function(
 
 model_results <- setNames(
   lapply(
-    years,
+    reg_years,
     fit_models_year,
     x_vector = x_alt,
     ppo_specs = ppo_specs_alt
   ),
-  years
+  as.character(reg_years)
 )
 
 model_bundle_alt <- list(
@@ -1371,21 +1371,21 @@ fit_models_year <- function(
   )
 }
 
-years <- c(2019, 2024)
+
 
 model_results <- setNames(
   lapply(
-    years,
+    reg_years,
     fit_models_year,
     x_vector = x_vector,
     ppo_specs = ppo_specs
   ),
-  years
+  as.character(reg_years)
 )
 
 model_bundle_baseline <- list(
   model_results = model_results,
-  train_years = years,
+  train_years = reg_years,
   x_vector = x_vector,
   ppo_specs = ppo_specs,
   created = Sys.time()
@@ -2241,6 +2241,18 @@ mean_predicitons_base <- predict_means_bundle(
     cfg$paths$output_dir,
     cfg$Predict$output_file_means_baseline_1year
   ) 
+  
+# create filepath for formula
+  file_formula_alt <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_formula_alternative
+  )
+  
+ file_formula_base <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_formula_baseline
+  )
+
 
  # save the RDS file
   saveRDS(
@@ -2256,7 +2268,17 @@ mean_predicitons_base <- predict_means_bundle(
 
 
 
+ # save the formulas
+  
+ saveRDS(
+   formula_alt,
+   file_formula_alt
+ )
  
+  saveRDS(
+   formula,
+   file_formula_base
+ )
 
 
 ```
@@ -2265,7 +2287,7 @@ mean_predicitons_base <- predict_means_bundle(
 ```{r clean_up_files, echo=FALSE}
 
  #clean up the memory regardless of which models were run
-  rm(list = ls())
+ # rm(list = ls())
 
 ```
 
