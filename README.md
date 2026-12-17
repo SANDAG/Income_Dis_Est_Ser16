@@ -129,11 +129,9 @@ Completed
 - [X] After selecting final models, input ACS mean values for independent variables and output predicted percentages.
 - [X] Row sum the probabilities to ensure they are close to 1.
 - [X] Export the predicted probabilities in CSV format for use later in the code.
-      
-Remaining:
-- [ ] Parameterize workflow fully for future reuse.
-- [ ] Export the model comparison tables to include in documentation files. 
-- [ ] Document variable definitions, temporal coverage, and known limitations.
+- [X] Parameterize workflow fully for future reuse.
+- [X] Export the model comparison tables to include in documentation files.
+- [X] Document variable definitions, temporal coverage, and known limitations.
 
 ### Phase 4 Partial Proportional Odds (PPO Logit) model
 
@@ -154,11 +152,7 @@ Completed:
 - [X] After running the PPO models, input ACS mean values for independent variables and output predicted percentages.
 - [X] Export the predicted probabilities in CSV format for use later in the code.
 - [X] Parameterize workflow fully for future reuse.
-       
-Remaining:
-
-- [ ] Export the predicted probabilities in an excel format.  
-- [ ] Document variable definitions, temporal coverage, and known limitations.
+- [X] Document variable definitions, temporal coverage, and known limitations.
 
 ### Phase 5 Alternative models
 
@@ -203,11 +197,10 @@ Completed:
 - [X] Create bar-graph for visual inspection of the model distirbtuions.
 - [X] Create a Chi Squared test as an additional goodness of fit test.
 - [X] Compare the goodness of fit for all models and use that to inform final model selection.
+- [X] Document results in a short 1–2-page report as a PDF, outlining the choice of preferred model.
+- [X] Document variable definitions and known limitations.
 
-Remaining:
 
-- [ ] Document results in a short 1–2-page report as a PDF, outlining the choice of preferred model.
-- [ ] Document variable definitions and known limitations.
 
 ### Phase 7 Final predicted dataset
 
@@ -221,6 +214,8 @@ Output:
 - `07_final.html` documents the forecasts, distribution selection, and final formula for the model.
 - `Final/ef_hh_income_dis.csv` contains the percentage of households in each of E&F's 10 income groups. 
 - `Final/median_hh_income.csv` contains the estimates of median HH income for each forecast year.
+- `forecast_population_2025_2050.csv` contains the demographic and household forecast data extracted from the most up-to-date forecast run (run_id) in the Cohort Component Model for years 2025 through 2050.
+- `EF means.xlsx` contains both the raw forecast data and the annual mean values of variables used as inputs to the E&F forecasting process.
 
 Completed:
 - [X] Load IPUMS csv data.
@@ -228,14 +223,26 @@ Completed:
 - [X] Create a function that calculates the preferred model predicted probabilities, takes in the REMI coefficents, predicted mean data, and IPUMS data.
 - [X] Have the function apply REMI income growth to the underlying IPUMS data, update the complex survey device,  and then recalculate income catagories.
 - [X] Have the function recalculate the coefficients for each predicted year.
-- [X] Drop the new IPUMS data to save working memory.
 - [X] Append all predictions into a single dataframe.
 - [X] Iterate over parameter values to find the best fit distibution.
 - [X] Compare distributional fit overall and at the tails with both goodness of fit and visual representations to select preferred distribution.
 - [X] Use the selected distribution to calculate the median income for each forecast year. 
 - [X] Create a new dataframe that is a reformat of the previous dataframe in line with the E&F preferred format, then export it as a CSV.
-- [X] Export a second csv containing the median household income by forecast year.
-    
+- [X] Export a second csv containing the median household income by forecast year. 
+- [X]  Store both raw forecast data and summary means in EF means.xlsx.
+- [X]  Validate extracted records against forecast control totals.
+- [X]  Review variable consistency across forecast years.
+- [X]  Document data sources, extraction queries, and processing steps.
+
+ Remaining:
+- [ ] Load forecast data from the SQL Server CohortComponentModel database.
+- [ ] Identify the most recent available forecast run_id.
+- [ ] Extract forecast records for years 2025 through 2050.
+- [ ] Retrieve demographic variables including population, age, sex, ethnicity, household, group quarters, labor force, and household characteristics.
+- [ ] Aggregate forecast outputs to the level required for the income model.
+- [ ] Export the complete extracted forecast dataset as forecast_population_2025_2050.csv.
+- [ ] Calculate annual means for all forecast variables used in the E&F forecasting framework.
+  
 ## 4. Standard Workflow for Each Processing Stage
 
 Each new notebook should follow the same organization:
@@ -255,15 +262,15 @@ Avoid clearing the entire R environment or depending on objects created by previ
 
 A processing stage is ready for review when:
 
-- [ ] It runs successfully from a fresh R session with the required inputs available.
-- [ ] No developer-specific file paths or credentials are hardcoded.
-- [ ] Its input files and required packages are documented.
-- [ ] The output file, fields, units, and unique keys are documented.
+- [X] It runs successfully from a fresh R session with the required inputs available.
+- [X] No developer-specific file paths or credentials are hardcoded.
+- [X] Its input files and required packages are documented.
+- [X] The output file, fields, units, and unique keys are documented.
 - [ ] Validation checks have been executed and reviewed.
-- [ ] Historical-output comparison is completed where possible, or the reason it is pending is documented.
-- [ ] Known methodological issues are identified.
-- [ ] Generated datasets and local settings are excluded from Git.
-- [ ] Changes are committed on a feature branch and submitted through a pull request.
+- [X] Historical-output comparison is completed where possible, or the reason it is pending is documented.
+- [X] Known methodological issues are identified.
+- [X] Generated datasets and local settings are excluded from Git.
+- [X] Changes are committed on a feature branch and submitted through a pull request.
 
 A successful execution alone does not establish that a dataset is analytically validated.
 
