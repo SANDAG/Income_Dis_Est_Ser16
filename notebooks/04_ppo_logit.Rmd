@@ -7,6 +7,7 @@ params:
   reg_years: [2019, 2024]
   
   x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+ChildPresent*HHSize"
+  continuous_vars: !r c( "HHSize", "AGE" )
   ppo_specs: !r list(
     "2019" = FALSE ~ 1 +  LF + ChildPresent + SeniorPresent,
     "2024" = FALSE ~ 1 +  LF + ChildPresent + HHSize + SeniorPresent 
@@ -27,39 +28,25 @@ knit: (function(input, ...) {
   })
 ---
 
-## The partial proportional odds model
-
-The previous models (logit and multinomial logit), each assign households to income categories.  The partial proportional odds (PPO) model does the same but uses the ordering of income categories in the regression (e.g $0 \lt Inc_1 \lt Inc_2 \lt ... \lt Inc_{K-1} \lt 1$ ).  This is similar to ordinal regression analysis, except that the PPO model can allow betas and intercepts to vary by income category.  This is a cumulative probability model so the probability of each income category is calculated as:
-
-$$ P(Y_i \gt K) = \frac{exp(\alpha_j+X_i\beta + Z_i \gamma_j)}{1+exp(\alpha_j+X_i\beta + Z_i \gamma_k)}, k = 1,2...,K-1$$
-
-Where $\beta$ are the coefficients that are redistricted to be common (parallel) across all income categories.  Where $\gamma_k$ are the coefficients that are allowed to vary by each category $k$.  At one extreme, allowing all coefficients to vary results in a situation similar to a multinational logit, while the other, where all coefficients are forced to be parallel, is similar to an ordinal regression model. Individual probability can be recovered by subtracting the cumulative probability of the next lowest category from the category of interest. The cumulative probability of the final category is assumed to be 1. 
-
-In a practical sense, enforcing parallel coefficients means assuming that a variable has the same impact in log-odds on moving between low categories as it does on moving between high categories.  Take for example labor-force participation.  If it is held parallel, then the log-odds (but not probability) of household income moving from \$14,999 to \$15,000 are the same as the log-odds moving from \$149,999 to \$150,000.  This workbook contains both a statistical and visual test to determine which variables should be held parallel or not, but other demands such as data sparsity result in the ``correct'' model being a matter of informed choice, not purely test statistics.  
-
-
 
 ```{r setup, echo=FALSE, message = FALSE}
 knitr::opts_chunk$set(echo = FALSE)
 
 
-library("dplyr") # data cleaning and handling
-library("modelsummary") # outputting results where needed
-library(tidyr) 
-library(broom)
-library(purrr)
-library(srvyr) # used for logit regressions with complex survey designs
-library(svyVGAM) # used for PPO regressions with complex survey designs 
-library(forcats)
-library(ggplot2)
-library(jtools)
-library(kableExtra)
-library(knitr)
 
-# this section is where you adjust the models that will be run below.
-# x_vector is your baseline independent variables for the model you wish to test against
-# x_alt are your alternative models you wish to use
-# 
+
+
+library("tidyverse")  # data cleaning and handling
+library("modelsummary") # outputting results where needed
+library("broom")
+library("srvyr") # used for logit regressions with complex survey designs
+library("svyVGAM") # used for PPO regressions with complex survey designs 
+library("kableExtra")
+library("equatiomatic") 
+library("knitr")
+library("ggplot2")
+
+
 
 x_vector <- params$x_vector
  
@@ -74,6 +61,8 @@ ppo_specs <- params$ppo_specs
 years <- params$years
 reg_years <- params$reg_years
 model_year <- params$model_year 
+
+continuous_vars <-params$continuous_vars
 
 formula <- as.formula(
   paste("IncCat ~", x_vector)
@@ -118,6 +107,7 @@ for (yr in years) {
 
 }
 
+installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
 
 stopifnot(file.exists(input_2019))
 stopifnot(file.exists(input_2024))
@@ -156,6 +146,20 @@ ACS_1year_dis <-read.csv(file.path(input_dis))
  
 
 ```
+
+
+## The partial proportional odds model
+
+The previous models (logit and multinomial logit), each assign households to income categories.  The partial proportional odds (PPO) model does the same but uses the ordering of income categories in the regression (e.g $0 \lt Inc_1 \lt Inc_2 \lt ... \lt Inc_{K-1} \lt 1$ ).  This is similar to ordinal regression analysis, except that the PPO model can allow betas and intercepts to vary by income category.  This is a cumulative probability model so the probability of each income category is calculated as:
+
+$$ P(Y_i \gt K) = \frac{exp(\alpha_j+X_i\beta + Z_i \gamma_j)}{1+exp(\alpha_j+X_i\beta + Z_i \gamma_k)}, k = 1,2...,K-1$$
+
+Where $\beta$ are the coefficients that are redistricted to be common (parallel) across all income categories.  Where $\gamma_k$ are the coefficients that are allowed to vary by each category $k$.  At one extreme, allowing all coefficients to vary results in a situation similar to a multinational logit, while the other, where all coefficients are forced to be parallel, is similar to an ordinal regression model. Individual probability can be recovered by subtracting the cumulative probability of the next lowest category from the category of interest. The cumulative probability of the final category is assumed to be 1. 
+
+In a practical sense, enforcing parallel coefficients means assuming that a variable has the same impact in log-odds on moving between low categories as it does on moving between high categories.  Take for example labor-force participation.  If it is held parallel, then the log-odds (but not probability) of household income moving from \$14,999 to \$15,000 are the same as the log-odds moving from \$149,999 to \$150,000.  This workbook contains both a statistical and visual test to determine which variables should be held parallel or not, but other demands such as data sparsity result in the ``correct'' model being a matter of informed choice, not purely test statistics.  
+
+
+
 
 
 ## Cross tabulation of variables 
@@ -1041,7 +1045,7 @@ for (yr in reg_years) {
  
  Based on the above tables we can see that allowing Labor Force (LF) and ChildPresent to vary by income category was a good decision, as the log odds are not linear. 
  
- ## Marginal effects on probability for income categories
+## Marginal effects on probability for income categories
  
  It is far easier to understand how to assess the marginal effect of an variable in probability space than in log-odds space.  However, while these models are linear in log-odds space, they are non-linear in probability space.  As a  result the normal approach is to calculate the marginal effects by holding variables constant at their means and then varying one variable of interest at a time.  For example we could take the mean household int terms of size, age, likelihood of a senior present, etc, and calculate the probabilities of belong to an income category with LF set to 1 and set to 0 to understand how the head of the household being in the labor-force impacts the probability of belonging to a specific category.  Below are tables which do just that. 
  
@@ -1113,10 +1117,7 @@ create_marginal_effects_table <- function(
 
   x_vars <- parse_x_vector(x_vector)
 
-  continuous_vars <- c(
-    "HHSize",
-    "AGE"
-  )
+
 
   binary_vars <- setdiff(
     x_vars,
@@ -1315,72 +1316,6 @@ for (yr in reg_years) {
 ```{r clean_up_memory, echo=FALSE}
 rm(list = ls()) 
 ```
-
-
-<!-- ``` -->
-
-<!-- ## Export the predictions to csv -->
-
-<!-- ```{r export_predict, echo=FALSE} -->
-
-<!-- stopifnot(!is.null(cfg$paths$output_dir)) -->
-
-<!-- ## export individual logit predictions 2024 data -->
-
-<!-- # Create output directory if it does not exist -->
-<!-- dir.create( -->
-<!--   cfg$paths$output_dir, -->
-<!--   recursive = TRUE, -->
-<!--   showWarnings = FALSE -->
-<!-- ) -->
-
-<!-- years <- c("2019", "2024") -->
-
-<!-- ## make a list of output matrices for bespoke logit models -->
-<!-- pred_matrices <- list( -->
-<!--   `2019` = pred_ppo_2019, -->
-<!--   `2024` = pred_ppo_2024 -->
-<!-- ) -->
-
-
-<!-- ## file list for export -->
-<!-- ppo_files <- list( -->
-<!--   `2019` = cfg$Predict$output_file_ppo_2019_1year, -->
-<!--   `2024` = cfg$Predict$output_file_ppo_2024_1year -->
-<!-- ) -->
-
-<!-- # uses pred_matricies but any would work -->
-<!-- # for (yr in years) { -->
-<!-- #    -->
-<!-- #   print(yr) -->
-<!-- #    -->
-<!-- #   print(cfg$paths$output_dir) -->
-<!-- #    -->
-<!-- #    -->
-<!-- #   # create filepath for bespoke models -->
-<!-- #   output_ppo <- file.path( -->
-<!-- #     cfg$paths$output_dir, -->
-<!-- #     ppo_files[[yr]] -->
-<!-- #   ) -->
-<!-- #  -->
-<!-- #   -->
-<!-- #  # write csv for bespoke models -->
-<!-- #   write.csv( -->
-<!-- #     pred_matrices[[yr]], -->
-<!-- #     output_ppo, -->
-<!-- #     row.names = FALSE -->
-<!-- #   ) -->
-<!-- #  -->
-<!-- #  -->
-<!-- #   -->
-<!-- # } -->
-
-
-<!--  #clean up the memory -->
-<!-- rm(list = ls()) -->
-
-
-<!-- ``` -->
 
 
 <!-- ```{r brant_graphs_2024, echo=FALSE} -->

@@ -83,6 +83,14 @@ file_formula_base <-file.path(
   cfg$Predict$output_formula_baseline
 )
 
+installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
+
+stopifnot(file.exists(file_pred_hh_base))
+stopifnot(file.exists(file_pred_hh_alt))
+stopifnot(file.exists(input_means))
+stopifnot(file.exists(input_dis))
+
+
 ```
 
 

@@ -35,14 +35,14 @@ options(scipen = 999)
 # load libraries
 library("tidyverse") 
 library("modelsummary") # outputting results where needed
-library(srvyr) # used for logit regressions with complex survey designs
-library(svyVGAM) # used for PPO regressions with complex survey designs 
-library(ggplot2)
-library(equatiomatic)
-library(MASS)
-library(knitr)
+library("srvyr") # used for logit regressions with complex survey designs
+library("svyVGAM") # used for PPO regressions with complex survey designs 
+library("ggplot2")
+library("equatiomatic")
+library("MASS")
+library("knitr")
 library("khroma")
-library(kableExtra)
+library("kableExtra")
 
 # Parameters
 
@@ -117,7 +117,16 @@ input_remi <- file.path(
   cfg$REMI$remi_earnings
 )
 
+
+
+
 ```
+
+
+```{r report_packages, echo=FALSE}
+installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
+```
+
 
 # Estimating distributions. 
 The purpose is of this document is to take the model selected under 06 model selection re-run it on the preferred set of data, update the IPUMS data with REMI, and recalculate the coefficients to produce a final estimate for each year. 
