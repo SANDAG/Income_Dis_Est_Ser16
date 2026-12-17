@@ -1130,7 +1130,8 @@ EF_HHIncome <- Predicted_HH_long %>%
     EF_bounds,
     by = "EFIncCat"
   ) %>%
-  mutate( metric = case_when(UpperBound==15000 ~ paste0("Income Category - Less than $",format(UpperBound, scientific = FALSE, big.mark = ",", trim = TRUE)),
+  mutate(value = round(value, digits = 2),
+    metric = case_when(UpperBound==15000 ~ paste0("Income Category - Less than $",format(UpperBound, scientific = FALSE, big.mark = ",", trim = TRUE)),
                              LowerBound>=15000 & UpperBound<=200000 ~ paste0("Income Category - $",format(LowerBound, scientific = FALSE, big.mark = ",", trim = TRUE)," to $",format(UpperBound, scientific = FALSE, big.mark = ",", trim = TRUE)),
                              LowerBound>=200000 ~ paste0("Income Category - $",format(LowerBound, scientific = FALSE, big.mark = ",", trim = TRUE), " or more"))) %>%
   dplyr::rename(year = forecast_year) %>%
@@ -1153,7 +1154,7 @@ base_year_median <- forecast_median_income %>%
 adjustment_factor = (base_year_median_inc-base_year_median)/base_year_median_inc 
 
 forecast_median_income_adjust <- forecast_median_income %>%
-  mutate(median_income = median_income*(1+adjustment_factor))
+  mutate(median_income = round(median_income*(1+adjustment_factor), digits = 0))
 
 
 
