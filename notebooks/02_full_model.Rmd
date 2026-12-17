@@ -6,6 +6,9 @@ params:
   model_years: [2019, 2024]
   years: ["2019", "2022", "2024"]
   x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
+  continuous_vars: !r c( "HHSize", "AGE" )
+  cut_points:
+    value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, 300000, 500000, 700000, 900000, Inf)
 knit: (function(input, ...) {
     cfg <- yaml::read_yaml("../config/local.yml");
     dir.create(cfg$paths$output_reports_dir, showWarnings = FALSE, recursive = TRUE);
@@ -23,19 +26,21 @@ knit: (function(input, ...) {
 knitr::opts_chunk$set(echo = TRUE)
 
 
-library("dplyr") # data cleaning and handling
+library("tidyverse")  # data cleaning and handling
 library("modelsummary") # outputting results where needed
 library("srvyr") # used for logit regressions with complex survey designs
 library("svyVGAM") # used for PPO regressions with complex survey designs 
 library("stringr") #used to resort the mlogit output 
-library("kableExtra")
-library("tidyr")
-library(equatiomatic)
+library("kableExtra") # used for nice tables in the reports
+library("equatiomatic") # reports nice formulas 
+
 #load parameters
 
 x_vector <- params$x_vector
 years <- params$years
 model_years <-params$model_years
+continuous_vars <-params$continuous_vars
+cut_points <- params$cut_points
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
@@ -83,6 +88,7 @@ input_dis <- file.path(
   cfg$IPUMS$output_file_ACS_1year_IncDis
 )
 
+installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
 
 stopifnot(file.exists(input_2019))
 stopifnot(file.exists(input_2024))
@@ -91,10 +97,6 @@ stopifnot(file.exists(input_dis))
 
 ```
 
-
-```{r list_packages}
-installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
-``` 
 
 
 ```{r load_data, echo=FALSE}
@@ -342,8 +344,7 @@ all_models <- fit_models(
   data = ACS_all
 )
 
-
-
+ 
 ```
 
 ## Equation of interest
@@ -374,7 +375,7 @@ eqs_2019
 
 # Coefficient tables
 
-Below are coefficient tables showing the results of the models for the 2019 and 2024 data.  They also show both the individual logit models, where a regression was run for each of the income categories, and the multinational regression.  In the case of the multinational regression, income category 1, less than $15,000 was chosen as the reference category.  We can see that the coefficients are similar.  For example, the intercept for the individual logit model for income category 1 = 1.020 and for income category 2 it is	-0.674.  The difference of these two terms (-0.674-1.020)= -1.694 is reasonably close to the multinational intercept term for income category 2 of -1.663.
+Below are coefficient tables showing the results of the models for the 2019 and 2024 data.  They also show both the individual logit models, where a regression was run for each of the income categories, and the multinomial regression.  In the case of the multinomial regression, income category 1, less than \$15,000 was chosen as the reference category.  We can see that the coefficients are similar.  For example, the intercept for the individual logit model for income category 1 = 1.020 and for income category 2 it is	-0.674.  The difference of these two terms (-0.674-1.020)= -1.694 is reasonably close to the multinational intercept term for income category 2 of -1.663.
 
 These tables should therefore serve mostly as a sanity check to ensure our models are behaving properly and to help think about the direction and significance of individual terms (keeping in mind that they represent log odds).
 
@@ -499,8 +500,458 @@ datasummary_df(
 ```
 
 
-  
+```{r marginal_effects, echo=FALSE, results='asis'}
 
+#Income label lookup
+
+income_labels <- c(
+
+  paste0("< ", scales::comma(cut_points[2])),
+
+  paste0(
+    scales::comma(cut_points[2:(length(cut_points) - 2)]),
+    " - < ",
+    scales::comma(cut_points[3:(length(cut_points) - 1)])
+  ),
+
+  paste0(
+    scales::comma(cut_points[length(cut_points) - 1]),
+    "+"
+  )
+
+)
+
+names(income_labels) <- paste0(
+  "Inc",
+  seq_along(income_labels)
+)
+
+## ==========================================================
+## Helper
+## ==========================================================
+
+parse_x_vector <- function(x_vector) {
+
+  strsplit(
+    x_vector,
+    "\\+"
+  )[[1]] |>
+    trimws()
+
+}
+
+############################################################
+## Marginal effects table generation function
+###########################################################
+
+create_logit_marginal_effects_table <- function(
+    year,
+    model_results,
+    ACS_means,
+    x_vector
+) {
+
+  logit_models <- all_models[[as.character(year)]]$binary_models
+
+  means_row <- ACS_means %>%
+    dplyr::filter(YEAR == year)
+
+  x_vars <- parse_x_vector(x_vector)
+
+  continuous_vars <- c(
+    "HHSize",
+    "AGE"
+  )
+
+  binary_vars <- setdiff(
+    x_vars,
+    continuous_vars
+  )
+
+  ## ------------------------------------------
+  ## Helper function
+  ## ------------------------------------------
+
+  predict_logit_probs <- function(logit_models, newdata) {
+
+    purrr::imap_dfr(
+      logit_models,
+      \(mod, income_cat) {
+
+        tibble(
+          IncomeCategory = income_cat,
+          Probability = as.numeric(
+            predict(
+              mod,
+              newdata = newdata,
+              type = "response"
+            )
+          )
+        )
+
+      }
+    )
+
+  }
+
+  ## ------------------------------------------
+  ## HHSize
+  ## ------------------------------------------
+
+  hhsize_results <- bind_rows(
+
+    lapply(1:5, function(val) {
+
+      newdata <- means_row
+      newdata$HHSize <- val
+
+      probs <- predict_logit_probs(
+        logit_models,
+        newdata
+      )
+
+      tibble(
+        Variable = "HHSize",
+        Value = paste0("HHSize=", val),
+        IncomeCategory = probs$IncomeCategory,
+        Effect = probs$Probability
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## AGE
+  ## ------------------------------------------
+
+  age_results <- bind_rows(
+
+    lapply(seq(20, 90, 10), function(val) {
+
+      newdata <- means_row
+      newdata$AGE <- val
+
+      probs <- predict_logit_probs(
+        logit_models,
+        newdata
+      )
+
+      tibble(
+        Variable = "AGE",
+        Value = paste0("AGE=", val),
+        IncomeCategory = probs$IncomeCategory,
+        Effect = probs$Probability
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## Binary variables
+  ## ------------------------------------------
+
+  binary_results <- bind_rows(
+
+    lapply(binary_vars, function(v) {
+
+      data0 <- means_row
+      data1 <- means_row
+
+      data0[[v]] <- 0
+      data1[[v]] <- 1
+
+      pred0 <- predict_logit_probs(
+        logit_models,
+        data0
+      )
+
+      pred1 <- predict_logit_probs(
+        logit_models,
+        data1
+      )
+
+      me <- pred1 %>%
+        dplyr::left_join(
+          pred0,
+          by = "IncomeCategory",
+          suffix = c("_1", "_0")
+        ) %>%
+        dplyr::mutate(
+          Effect = Probability_1 - Probability_0
+        )
+
+      tibble(
+        Variable = v,
+        Value = "1 - 0",
+        IncomeCategory = me$IncomeCategory,
+        Effect = me$Effect
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## Combine and reshape
+  ## ------------------------------------------
+
+  results_wide <- bind_rows(
+    hhsize_results,
+    age_results,
+    binary_results
+  ) %>%
+    tidyr::pivot_wider(
+      names_from = IncomeCategory,
+      values_from = Effect
+    ) %>%
+    dplyr::arrange(
+      Variable,
+      Value
+    )
+
+  ## Optional income category relabeling
+
+  results_wide <- results_wide %>%
+    dplyr::rename_with(
+      ~ income_labels[.x],
+      .cols = any_of(names(income_labels))
+    )
+
+  ## ------------------------------------------
+  ## Output table
+  ## ------------------------------------------
+
+  datasummary_df(
+    results_wide,
+    title = paste(
+      "Predicted Probabilities / Marginal Effects from Binary Logit Models",
+      year
+    ),
+    notes = list(
+      "HHSize reported at values 1 through 5.",
+      "AGE reported at values 20 through 90 by tens.",
+      "Binary variables reported as discrete changes from 0 to 1.",
+      "All remaining covariates held at weighted means.",
+      "Entries are predicted probabilities for each income-category logit model, they will therefore not inherently sum to 1."
+    ),
+    output = "markdown"
+  )
+
+}
+
+for (yr in model_years) {
+
+  cat(
+    paste0(
+      "\n\n## Binary Logit Marginal Effects - ",
+      yr,
+      "\n\n"
+    )
+  )
+
+  print(
+    create_logit_marginal_effects_table(
+      year = yr,
+      model_results = all_models,
+      ACS_means = ACS_1year_means,
+      x_vector = x_vector
+    )
+  )
+}
+
+
+```
+
+
+```{r mlogit_marginal_effects, echo=FALSE, results='asis'}
+
+
+create_mlogit_marginal_effects_table <- function(
+    year,
+    all_models,
+    ACS_means,
+    x_vector
+) {
+
+  mlogit_model <- all_models[[as.character(year)]]$mlogit_model
+
+  means_row <- ACS_means %>%
+    dplyr::filter(YEAR == year)
+
+  x_vars <- parse_x_vector(x_vector)
+
+  continuous_vars <- c(
+    "HHSize",
+    "AGE"
+  )
+
+  binary_vars <- setdiff(
+    x_vars,
+    continuous_vars
+  )
+
+  ## ------------------------------------------
+  ## HHSize
+  ## ------------------------------------------
+
+  hhsize_results <- bind_rows(
+
+    lapply(1:5, function(val) {
+
+      newdata <- means_row
+      newdata$HHSize <- val
+
+      probs <- predict(
+        mlogit_model,
+        newdata = newdata,
+        type = "response"
+      )
+
+      tibble(
+        Variable = "HHSize",
+        Value = paste0("HHSize=", val),
+        IncomeCategory = colnames(probs),
+        Effect = as.numeric(probs)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## AGE
+  ## ------------------------------------------
+
+  age_results <- bind_rows(
+
+    lapply(seq(20, 90, 10), function(val) {
+
+      newdata <- means_row
+      newdata$AGE <- val
+
+      probs <- predict(
+        mlogit_model,
+        newdata = newdata,
+        type = "response"
+      )
+
+      tibble(
+        Variable = "AGE",
+        Value = paste0("AGE=", val),
+        IncomeCategory = colnames(probs),
+        Effect = as.numeric(probs)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## Binary Variables
+  ## ------------------------------------------
+
+  binary_results <- bind_rows(
+
+    lapply(binary_vars, function(v) {
+
+      data0 <- means_row
+      data1 <- means_row
+
+      data0[[v]] <- 0
+      data1[[v]] <- 1
+
+      pred0 <- predict(
+        mlogit_model,
+        newdata = data0,
+        type = "response"
+      )
+
+      pred1 <- predict(
+        mlogit_model,
+        newdata = data1,
+        type = "response"
+      )
+
+      me <- pred1 - pred0
+
+      tibble(
+        Variable = v,
+        Value = "1 - 0",
+        IncomeCategory = colnames(me),
+        Effect = as.numeric(me)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## Combine
+  ## ------------------------------------------
+
+  results_wide <- bind_rows(
+    hhsize_results,
+    age_results,
+    binary_results
+  ) %>%
+    tidyr::pivot_wider(
+      names_from = IncomeCategory,
+      values_from = Effect
+    ) %>%
+    dplyr::arrange(
+      Variable,
+      Value
+    )
+
+  results_wide <- results_wide %>%
+    dplyr::rename_with(
+      ~ income_labels[.x],
+      .cols = any_of(names(income_labels))
+    )
+
+  datasummary_df(
+    results_wide,
+    title = paste(
+      "Multinomial Logit Predicted Probabilities / Marginal Effects",
+      year
+    ),
+    notes = list(
+      "HHSize reported at values 1 through 5.",
+      "AGE reported at values 20 through 90 by tens.",
+      "Binary variables reported as discrete changes from 0 to 1.",
+      "All remaining covariates held at weighted means.",
+      "Entries are predicted probabilities from the multinomial logit model."
+    ),
+    output = "markdown"
+  )
+
+}
+
+
+for (yr in model_years) {
+
+  cat(
+    paste0(
+      "\n\n## Multinomial Logit Marginal Effects - ",
+      yr,
+      "\n\n"
+    )
+  )
+
+  print(
+    create_mlogit_marginal_effects_table(
+      year = yr,
+      all_models = all_models,
+      ACS_means = ACS_1year_means,
+      x_vector = x_vector
+    )
+  )
+
+}
+
+```
 
 
 ```{r clean_up_memory, echo=FALSE}

@@ -4,40 +4,39 @@ output: html_document
 date: "`r format(Sys.time(), '%d/%m/%y')`"
 params:
   years: ["2019", "2022", "2024"]
-  reg_years: ["2019", "2024"]
+  reg_years: [2019, 2024]
   model_year: ["2024"]
   
   x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
   ppo_specs: !r list(
-    "2019" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent,
-    "2024" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent
+    "2019" = FALSE ~ 1 +  LF + ChildPresent + SeniorPresent,
+    "2024" = FALSE ~ 1 +  LF + ChildPresent + HHSize + SeniorPresent 
     )
   
-  run_alt: FALSE
-  run_brant: FALSE
+  run_alt: TRUE
+  run_brant: TRUE
   run_baseline: TRUE
   
-  x_vector_alt: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
+  x_vector_alt: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+ChildPresent*SeniorPresent"
   ppo_specs_alt: !r list(
     "2019" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent,
     "2024" = FALSE ~ 1 + LF + ChildPresent + SeniorPresent
     )
-
+knit: (function(input, ...) {
+    cfg <- yaml::read_yaml("../config/local.yml");
+    dir.create(cfg$paths$output_reports_dir, showWarnings = FALSE, recursive = TRUE);
+    rmarkdown::render(
+      input,
+      output_dir = cfg$paths$output_reports_dir,
+      output_file = cfg$Reports$alternative_report,
+      intermediates_dir = tempdir(),
+      envir = globalenv()
+    )
+  })
 ---
 
-## This workbook is design to be run all the way through.  The second section
-## for the Brant test can be run separately to confirm modeling choices for the
-## PPO model if needed.  Otherwise the workbook outputs finalized models.
-
-# Edit the param section to decide how things will run.  
-# Turn off the alternative sections or the Brant test if so desired 
-# ppo_specs are the specifications for the PPO model.  Specifically because this
-# is FALSE, you include all variables you wish to be parallel and exclude variables
-# you wish to allow to vary by income category.  There is a copy of the Brant
-# test code in this workbook if you wish to confirm.  Be advised that the Brant
-# test is very anti-conservative in large datasets, it is very willing to reject
-# the parallel trends assumption.  Use the visual test as well and look for variables
-# with non-linear paths in their point estimates 
+## Overview
+This workbook is design to be run all the way through.  The second section for the Brant test can be run separately to confirm modeling choices for the PPO model if needed, although a more complete examination can be done in workbook 04.  Otherwise the workbook outputs finalized models to be taken into workbook 06 for model selection comparisons.  Edit the param section to decide how things will run.  Turn off the alternative sections or the Brant test if so desired ppo_specs are the specifications for the PPO model.  Specifically because this is FALSE, you include all variables you wish to be parallel and exclude variables you wish to allow to vary by income category.  
 
 
 ```{r setup, include=FALSE}
@@ -124,6 +123,7 @@ for (yr in years) {
 
 }
 
+installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
 
 stopifnot(file.exists(input_2019))
 stopifnot(file.exists(input_2024))
@@ -135,7 +135,7 @@ stopifnot(file.exists(input_dis))
 
  
 
-```{r}
+```{r load_data, echo=FALSE}
  
 
 # Load data into one dataframe
@@ -160,7 +160,7 @@ ACS_1year_dis <-read.csv(file.path(input_dis))
 
 ## PPO Brant test for alternative specification
 
-```{r, eval=params$run_brant & eval=params$run_alt}
+```{r brant_alt, eval=(params$run_brant & params$run_alt), echo=FALSE}
 
 brant_test_year <- function(yr, formula_alt) {
 
@@ -570,9 +570,10 @@ for (yr in names(brant_plots)) {
 }
 
 ```
+
 ## PPO Brant test for baseline specification
 
-```{r, eval=params$run_brant & eval=run_baseline}
+```{r brant_base, eval=(params$run_brant & params$run_baseline), echo=FALSE}
  
 brant_test_year <- function(yr, formula_alt) {
 
@@ -984,9 +985,11 @@ for (yr in names(brant_plots)) {
 ```
 
 
-# Rerunning all models with the alternative specification
 
-```{r, eval=run_alt}
+
+```{r regressions_alt, eval=params$run_alt, echo=FALSE, warning=FALSE}
+
+# Rerunning all models with the alternative specification
 
 # modify this lookup table for the PPO models. After running the Brant tests
 # put the variables that should not be parallel in here.  The initial 1 is for
@@ -1170,12 +1173,12 @@ fit_models_year <- function(
 
 model_results <- setNames(
   lapply(
-    years,
+    reg_years,
     fit_models_year,
     x_vector = x_alt,
     ppo_specs = ppo_specs_alt
   ),
-  years
+  as.character(reg_years)
 )
 
 model_bundle_alt <- list(
@@ -1188,10 +1191,11 @@ model_bundle_alt <- list(
 ```
 
 
+
+
+
+```{r regessions_base, eval=params$run_baseline, echo=FALSE, warning=FALSE}
 # Rerunning all models with baseline specifications 
-
-```{r, eval=run_baseline}
-
 # modify this lookup table for the PPO models. After running the brant tests
 # put the variables that should not be parallel in here.  The initial 1 is for
 # the intercepts which should differ across the model. 
@@ -1371,21 +1375,21 @@ fit_models_year <- function(
   )
 }
 
-years <- c(2019, 2024)
+
 
 model_results <- setNames(
   lapply(
-    years,
+    reg_years,
     fit_models_year,
     x_vector = x_vector,
     ppo_specs = ppo_specs
   ),
-  years
+  as.character(reg_years)
 )
 
 model_bundle_baseline <- list(
   model_results = model_results,
-  train_years = years,
+  train_years = reg_years,
   x_vector = x_vector,
   ppo_specs = ppo_specs,
   created = Sys.time()
@@ -1399,9 +1403,124 @@ model_bundle_baseline <- list(
 ```
 
 
-## make predictions for all households and at means for alternative specification
+# Report baseline coefficients 
 
-```{r, eval=params$run_alt}
+This section reports all of the coefficients from all of the baseline models.  This report is not designed to be a nice table but for two other purposes.  First they serve as a quick check to see if the reported coefficients make sense.  Second they show how these coefficients are saved in the model in case they need to be accessed for future coding. 
+
+If this is blank baseline specifications were not run.
+
+
+```{r report_coeffients_base, eval=params$run_baseline, echo=FALSE}
+
+ print_models <- function(
+  model_bundle,
+  years
+) {
+
+  for (yr in years) {
+
+    cat("\n====================================\n")
+    cat("Year:", yr, "\n")
+    cat("====================================\n\n")
+
+    cat("Model: Logit\n")
+    print(
+      model_bundle$model_results[[as.character(yr)]]$logit_models
+    )
+
+    cat("\nModel: Multinomial Logit\n")
+    print(
+      model_bundle$model_results[[as.character(yr)]]$mlogit_model
+    )
+
+    cat("\nModel: Bespoke\n")
+    print(
+      model_bundle$model_results[[as.character(yr)]]$bespoke_models
+    )
+
+    
+    cat("\nModel: PPO\n")
+    print(
+      model_bundle$model_results[[as.character(yr)]]$ppo_model
+    )
+    cat("\n\n")
+  }
+
+}
+
+print_models(
+  model_bundle = model_bundle_baseline,
+  years = reg_years
+)
+
+ 
+```
+
+
+# Report Alternative  Coefficients  
+
+
+This section reports all of the coefficients from all of the alternative models.  This report is not designed to be a nice table but for two other purposes.  First they serve as a quick check to see if the reported coefficients make sense.  Second they show how these coefficients are saved in the model in case they need to be accessed for future coding. 
+
+If this is blank alternative specifications were not run.
+
+```{r report_alternative, eval=params$run_alt, echo=FALSE}
+
+ 
+
+ print_models <- function(
+  model_bundle,
+  years
+) {
+
+  for (yr in years) {
+
+    cat("\n====================================\n")
+    cat("Year:", yr, "\n")
+    cat("====================================\n\n")
+
+    cat("Model: Logit\n")
+    print(
+      model_bundle$model_results[[as.character(yr)]]$logit_models
+    )
+
+    cat("\nModel: Multinomial Logit\n")
+    print(
+      model_bundle$model_results[[as.character(yr)]]$mlogit_model
+    )
+
+    cat("\nModel: Bespoke\n")
+    print(
+      model_bundle$model_results[[as.character(yr)]]$bespoke_models
+    )
+
+    
+    cat("\nModel: PPO\n")
+    print(
+      model_bundle$model_results[[as.character(yr)]]$ppo_model
+    )
+    cat("\n\n")
+  }
+
+}
+
+print_models(
+  model_bundle = model_bundle_alt,
+  years = reg_years
+)
+
+ 
+```
+
+ 
+
+
+
+
+
+```{r predict_alt, eval=params$run_alt, echo=FALSE}
+
+## make predictions for all households and at means for alternative specification
 
 predict_model_bundle <- function(
     model_bundle,
@@ -1737,9 +1856,11 @@ mean_predicitons_alt <- predict_means_bundle(
 
 
  
-## make predictions for all households and at means for baseline specification
 
-```{r, eval=run_baseline}
+
+```{r pred_base, eval=params$run_baseline, echo=FALSE}
+
+## make predictions for all households and at means for baseline specification
 
 predict_model_bundle <- function(
     model_bundle,
@@ -2076,10 +2197,12 @@ mean_predicitons_base <- predict_means_bundle(
 
 
 
-#export alternative models
 
-```{r, eval=run_alt}
- #create file path for predictions
+
+```{r export_alt, eval=params$run_alt, echo=FALSE}
+ 
+#export alternative models
+#create file path for predictions
 
   file_pred_hh_alt <- file.path(
     cfg$paths$output_dir,
@@ -2110,9 +2233,11 @@ mean_predicitons_base <- predict_means_bundle(
 ```
 
 
-#export baseline models
+ 
 
-```{r, eval=run_baseline}
+```{r export_base, eval=params$run_baseline, echo=FALSE}
+#export models 
+
 #create file path for predictions
 
   file_pred_hh_base <- file.path(
@@ -2124,6 +2249,18 @@ mean_predicitons_base <- predict_means_bundle(
     cfg$paths$output_dir,
     cfg$Predict$output_file_means_baseline_1year
   ) 
+  
+# create filepath for formula
+  file_formula_alt <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_formula_alternative
+  )
+  
+ file_formula_base <- file.path(
+    cfg$paths$output_dir,
+    cfg$Predict$output_formula_baseline
+  )
+
 
  # save the RDS file
   saveRDS(
@@ -2139,16 +2276,26 @@ mean_predicitons_base <- predict_means_bundle(
 
 
 
+ # save the formulas
+  
+ saveRDS(
+   formula_alt,
+   file_formula_alt
+ )
  
+  saveRDS(
+   formula,
+   file_formula_base
+ )
 
 
 ```
 
 
-```{r}
+```{r clean_up_files, echo=FALSE}
 
  #clean up the memory regardless of which models were run
-  rm(list = ls())
+ # rm(list = ls())
 
 ```
 

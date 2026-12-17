@@ -4,17 +4,34 @@ output: html_document
 date: "`r format(Sys.time(), '%d/%m/%y')`"
 params:
   years: ["2019", "2022", "2024"]
+  model_years: [2019, 2024]
   models: ["logit", "mlogit", "ppo", "bespoke"]
+knit: (function(input, ...) {
+    cfg <- yaml::read_yaml("../config/local.yml");
+    dir.create(cfg$paths$output_reports_dir, showWarnings = FALSE, recursive = TRUE);
+    rmarkdown::render(
+      input,
+      output_dir = cfg$paths$output_reports_dir,
+      output_file = cfg$Reports$model_selection_report,
+      intermediates_dir = tempdir(),
+      envir = globalenv()
+    )
+  })
 ---
-
-
-
 
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 
-library("dplyr") # data cleaning and handling
+library("tidyverse") # data cleaning and handling
+library("modelsummary") 
+library("knitr")
+
+# load parameters
+
+years <- params$years
+
+model_years <- params$model_years
 
 # Load project configuration
 source(here::here("R", "load_config.R"))
@@ -44,6 +61,11 @@ file_pred_mean_alt <- file.path(
     cfg$Predict$output_file_means_alternative_1year
   ) 
 
+file_formula_alt <-file.path(
+  cfg$paths$output_dir,
+  cfg$Predict$output_formula_alternative
+)
+
 ## file path for baseline models
 
 file_pred_hh_base <- file.path(
@@ -56,13 +78,26 @@ file_pred_mean_base <- file.path(
     cfg$Predict$output_file_means_baseline_1year
   ) 
 
+file_formula_base <-file.path(
+  cfg$paths$output_dir,
+  cfg$Predict$output_formula_baseline
+)
+
+installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
+
+stopifnot(file.exists(file_pred_hh_base))
+stopifnot(file.exists(file_pred_hh_alt))
+stopifnot(file.exists(input_means))
+stopifnot(file.exists(input_dis))
+
+
 ```
 
 
+
+
+```{r load_data, echo=FALSE}
 ## Load the data
-
-```{r}
-
 # load predictions
 
 hh_base_pred <-readRDS(file_pred_hh_base)
@@ -76,12 +111,55 @@ ACS_1year_means <-read.csv(file.path(input_means))
 
 ACS_1year_dis <-read.csv(file.path(input_dis))
 
+formula_alt <- readRDS(file_formula_alt)
+formula_base <- readRDS(file_formula_base)
+
 ```
 
+## Purpose
 
-## Calculate the RMSE and RPS of individual HH
-```{r}
- 
+This workbook is designed to compare different models (logit, mlogit, bespoke, and PPO), as well as different specifications of those models (for example by including interaction terms).  It relies on calculating various goodness-of-fit metrics for each of these models and specifications to select the one with the most predictive power.  The baseline specification is always based on the same five independent variables as series 15: 
+
+1. LF: Binary indicates if head of household is in the labor force
+2. Sex: Binary, indicated if the head of household is male
+3. AGE: Continuous variable, age of the head of household
+4. ChildPresent: Binary, variable indicates if there is a child in the household (does not need to be a direct relative of the head of household).
+5. SeniorPresent: Binary, indicates if there is a senior (someone over 65) in the household.
+6. HHSize: count of the number of people in the household. 
+
+In all cases we use the census definition of a household. 
+
+The current baseline specification as defined by the most recent run of the 05_alternative_models workbook is:
+
+`r deparse1(formula_base)`
+
+The current alternative specification as defined by the most recent run of the 05_alternative_models workbook is:
+
+
+`r deparse1(formula_alt)`
+
+All of the models and specifications were also run on both 2 019 (the year used for series 15) and 2024 (the most recent) data.  2022 data was used as out of sample data along with the year other than the one the model was run in (so 2024 is out of sample for 2019 and vice versa).  The series 16 models will ultimately be run off the 2024 data, but the inclusion of 2019 data allows for comparisons of how the model performs relative to the previous version. 
+
+## RMSE and RPS for individual households
+
+This table calculates the Root Mean Squared Error and Ranked Propensity Scores for individual households. In all cases scores are based on predictions from years other than the year the regression coefficients were produced with.  That means it takes the households for out of sample years and runs them through the coefficients in the model to produce the probability of belonging to a given income bracket. This section then runs two tests on the resulting prediction, the Ranked Probability Score (RPS) and the Root Mean Squared Error (RMSE).
+
+Note that we mostly care about the ability to predict the mean household (below) but these average of individual scores can help inform how good our estimates are for individual households.
+
+The RPS is a cumulative error score with the following formula:
+
+$$RPS = \sum_{k=1}^{K-1} \left(\sum_{j=1}^K p_{j}-\sum_{j=1}^K o_j\right)^2 $$
+Given there are a total of $K$ income brackets, then for each observation $i$, and for each distinct income bracket, $j$, we take the square of the difference of the cumulative predicted probability for that category, $\sum p_j$, and the cumulative observed outcome, $\sum o_j$ for that observation. We then sum across the first $k-1$ categories to get the RPS for a single observation.  This table then takes the average of the RPS for each household.  Note that the RPS penalizes both uncertainty (evenly slitting probability across many categories) and incorrect answers.  It can range from 0 which indicates a perfect prediction with zero error, to $k-1$ where the model predicted wrong with 100\% certainty. 
+
+The RMSE is expressed as follows:
+
+$$ RMSE = \sqrt{\frac{1}{N}\sum_{i=1}^N(y_i-\hat y_i)^2} $$ 
+
+For each household, $i$, the RMSE is the square root of the average squared difference between the observed, $y_i$, and predicted $\hat y_i$ category.  In this case we assign all households to their highest predicted category and get a weighted predicted share of households that fit within each category.  Those predicted shares are then compared to the observed shares for each income category for that year. Here the RMSE will range from 0, perfectly predicted, to 1.  However 1 is only possible in extreme cases where all households are predicted to belong to a category where none are observed.  
+
+
+```{r household_RMSE_RPS, echo=FALSE}
+ ## Calculate the RMSE and RPS of individual HH
 
 ##helper function that calculates ranked probability scores
 
@@ -187,11 +265,13 @@ alt_dist_metrics
 
 ```
 
+## RMSE at means
+
+The following takes the model coefficients, feeds in the mean household characteristics for each out of sample years, and then calculates the RMSE of the mean household compared to the observed probabilities of households being in given income brackets.  In this case the share of predicted households is multiplied by the total number of observed households for that year.  The resulting RMSE is therefore denominated in households and should be read as how far off the average income bracket was from the observed number of households.  The test here is likely more informative for model selection as this mirrors the process we do for the forecasting model of predicting the shares based on the characteristics of the average household. 
+
+```{r mean_RMSE, echo=FALSE}
 
 ## Calculate the RMSE of the mean predictions 
-```{r}
-
-
 
 model_list <- list()
 
@@ -327,65 +407,158 @@ model_RMSE_gen <- function(inputs) {
  datasummary_df(rmse_results)
 ```
 
-# bar graphs
-```{r}
+# Bar graphs
 
+These bar-graphs provide a visual representation of the predicted vs observed numbers of households for each model for each training year based on the mean household predictions.  The black lines are the mean observed number of households for out of sample years, while each bar is that model's mean predicted number of households for out of sample years for that category.  This lets one specifically see where the models tend to over or under estimate households.
 
-ggplot(joined_models_alt %>% filter(model == "logit"),
-       aes(x = IncCat)) +
+```{r bar_graphs, echo=FALSE}
 
-  geom_col(aes(y = predicted_HH),
-           fill = "steelblue",
-           alpha = 0.7) +
+##update this to cycle through the model years, put model year in title and that should be good
 
-  geom_line(aes(y = observed_HH,
-                group = 1),
-            color = "red",
-            linewidth = 1.2) +
+datasets <- list(
+  Baseline = mean_base_joined
+)
 
-  geom_point(aes(y = observed_HH),
-             color = "red",
-             size = 3) +
+if (exists("mean_alt_joined")) {
+  datasets$Alternative <- mean_alt_joined
+}
 
-  labs(
-    x = "Income Category",
-    y = "Households",
-    title = "Predicted vs Observed Households (Logit)"
+datasets_plot <- purrr::imap(
+  datasets,
+  \(data, name) {
+    data %>%
+      group_by(model_year, IncCat) %>%
+      mutate(mean_observed = mean(observed_HH, na.rm = TRUE)) %>%
+      ungroup()
+  }
+)
+
+distribution_plot <- function(data, .yr) {
+
+  plot_data <- data %>%
+    dplyr::filter(model_year == .yr )
+
+  ggplot(
+    plot_data,
+    aes(x = IncCat)
   ) +
+    geom_col(
+      aes(
+        y = predicted_HH,
+        fill = model
+      ),
+      position = position_dodge(width = 0.9)
+    ) +
+    geom_line(
+      aes(
+        y = mean_observed,
+        group = 1
+      ),
+      color = "black",
+      linewidth = 1.2
+    ) +
+    geom_point(
+      aes(y = mean_observed),
+      color = "black",
+      size = 2.5
+    ) +
+    labs(
+      x = "Income Category",
+      y = "Households",
+      title = paste("Observed vs Predicted Households by Model (", .yr, ")")
+    ) +
+    theme_minimal()
 
-  theme_minimal()
+}
 
 
-ggplot(joined_models_alt,
-       aes(x = IncCat)) +
+plots <- purrr::imap(
+  datasets_plot,
+  \(dat, dataset_name) {
 
-  geom_col(aes(y = predicted_HH,
-               fill = model),
-           position = position_dodge(width = 0.9)) +
+    purrr::map(
+      model_years,
+      \(yr) {
+        distribution_plot(dat, yr) +
+          ggtitle(paste(dataset_name, yr))
+      }
+    )
 
-  geom_line(aes(y = observed_HH,
-                group = 1),
-            color = "black",
-            linewidth = 1.2) +
+  }
+)
 
-  geom_point(aes(y = observed_HH),
-             color = "black",
-             size = 2.5) +
+names(plots$Baseline) <- model_years
+names(plots$Alternative) <- model_years
 
-  labs(
-    x = "Income Category",
-    y = "Households",
-    title = "Observed vs Predicted Households by Model"
-  ) +
+print(plots)
 
-  theme_minimal()
+ 
 
 ```
 
 
-## Run chi squared tests on the distributions 
+## Chi squared tests on the distributions 
 
-```{r}
+This tests if any of the models accurately predicted the out of sample distribution.  The test statistic is as follows:
+ $$ \chi^2 = \sum_{j=1}^K \frac{(O_j-E_j)^2}{E_j} $$ 
+
+Where $O_j$ is observed frequency for category $j$ and $E_j$ is expected or predicted frequency/share of households in income group $j$.  We can then take the test statistic, compare it to a $\chi^2$ distribution based on the number of observations as the degrees of freedom, and test if the observed distribution matches the predicted one    In general they will likely all fail as the chi-squared test is fairly sensitive, but it is worth running to check, and the scores themselves are also informative.  
+
+```{r chisquared, echo=FALSE}
+
+ chi_sq_results_alt <- mean_alt_joined %>%
+  group_by(model) %>%
+  group_split() %>%
+  map_dfr(\(dat) {
+
+    test <- chisq.test(
+      x = dat$observed_HH,
+      p = dat$predicted_HH / sum(dat$predicted_HH)
+    )
+
+    tibble(
+      model = first(dat$model),
+      chisq = unname(test$statistic),
+      df = unname(test$parameter),
+      p_value = test$p.value
+    )
+  })
+
+chi_sq_results_base <- mean_base_joined %>%
+  group_by(model) %>%
+  group_split() %>%
+  map_dfr(\(dat) {
+
+    test <- chisq.test(
+      x = dat$observed_HH,
+      p = dat$predicted_HH / sum(dat$predicted_HH)
+    )
+
+    tibble(
+      model = first(dat$model),
+      chisq = unname(test$statistic),
+      df = unname(test$parameter),
+      p_value = test$p.value
+    )
+  })
+
+ 
+
+knitr::kable(
+  chi_sq_results_base,
+  caption = "Results of $\\chi^2$ Test for Baseline Models"
+)
+
+
+
+knitr::kable(
+  chi_sq_results_alt,
+  caption = "Results of $\\chi^2$ Test for Alternative Models"
+)
+
+
+
+## turning this off for now, will need to fix it later. It is not that important. 
 
 # Chi-squared test compares the two distributions.  The test stat formula is
 # Sum_{i=1}^n (Oi-Ei)^2/Ei
@@ -393,267 +566,86 @@ ggplot(joined_models_alt,
 # in bin i.  Sums from bin 1 to bin n which is 14 in our case. 
 # compares the test-stat to the chi-squared distribution. 
 # Null: the distributions are the same -> small p stat indicates they are different
-
-results_logit_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
-
-  obs <- unlist(ACS_1year_dis[i, -1])
-  pred <- unlist(predict_logit_HH2019[i, -1])
-
-  test <- chisq.test(
-    x = obs,
-    p = pred / sum(pred)
-  )
-
-  data.frame(
-    Year = ACS_1year_dis$YEAR[i],
-    ChiSq = unname(test$statistic),
-    p_value = test$p.value
-  )
-})
-
-print("logit chi-squared")
-print(results_logit_2019)
-
-results_mlogit_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
-
-  obs <- unlist(ACS_1year_dis[i, -1])
-  pred <- unlist(predict_mlogit_HH2019[i, -1])
-
-  test <- chisq.test(
-    x = obs,
-    p = pred / sum(pred)
-  )
-
-  data.frame(
-    Year = ACS_1year_dis$YEAR[i],
-    ChiSq = unname(test$statistic),
-    p_value = test$p.value
-  )
-})
-
-print("mlogit chi-squared")
-print(results_mlogit_2019)
-
-results_bespoke_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
-
-  obs <- unlist(ACS_1year_dis[i, -1])
-  pred <- unlist(predict_bespoke_HH2019[i, -1])
-
-  test <- chisq.test(
-    x = obs,
-    p = pred / sum(pred)
-  )
-
-  data.frame(
-    Year = ACS_1year_dis$YEAR[i],
-    ChiSq = unname(test$statistic),
-    p_value = test$p.value
-  )
-})
-
-print("bespoke chi-squared")
-print(results_bespoke_2019)
-
-results_ppo_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
-
-  obs <- unlist(ACS_1year_dis[i, -1])
-  pred <- unlist(predict_ppo_HH2019[i, -1])
-
-  test <- chisq.test(
-    x = obs,
-    p = pred / sum(pred)
-  )
-
-  data.frame(
-    Year = ACS_1year_dis$YEAR[i],
-    ChiSq = unname(test$statistic),
-    p_value = test$p.value
-  )
-})
-
-print("ppo chi-squared")
-print(results_ppo_2019)
-
-```
-## Root mean squared errors calculation 
-```{r}
-
-
-
-years  <- c(2019,2024)
-models <- c("logit", "mlogit", "ppo", "bespoke")
-
-model_list <- list()
-
-## double loop across all models and all year
-for (yr in years) {
-  for (mdl in models) {
-    
-# creates a model x year list contain all input files all in wide format
-# also adds a model year and a model name column to each data frame
-    
-    model_list[[paste0(mdl, "_", yr)]] <-
-      get(paste0("predict_", mdl, "_HH", yr)) %>%
-      mutate(
-        model = mdl,
-        model_year = yr
-      )
-  }
-}
-
-# binds all the wide data frames together
-all_models <- bind_rows(model_list)
-
-#pivots them into a long data frame for regressions 
-all_models_long <-pivot_longer(
-  data = all_models,
-  cols = Inc1:Inc14,
-  names_to = "IncCat",
-  values_to = "predicted_HH"
-)
-
-# turns the observed distribution of HH data into a long data-frame
-observed_long <- pivot_longer(
-  data = ACS_1year_dis,
-  cols = Inc1:Inc14,
-  names_to = "IncCat",
-  values_to = "observed_HH"
-)
-
-# joins the observed data to the predicted
-joined_models <- all_models_long %>% right_join(observed_long, by=c("IncCat", "YEAR"))
-
-#restoring ordered factor nature to the ordered factor variable
-joined_models$IncCat <- ordered(joined_models$IncCat, levels = paste0("Inc", 1:14))
-
-
-#create a function to compare models
-
-constant_distirbution <- joined_models%>%
-  dplyr::select(-predicted_HH)
-
-constant_predict <- observed_long %>%
-  filter(YEAR==2019) %>%
-  rename(predicted_HH = observed_HH) %>%
-  dplyr::select(-YEAR)
-  
-
-constant_dis <-constant_distirbution %>% right_join(constant_predict, by=c("IncCat"))
-
- 
-
-inputs_models <- list(
-  baseline = joined_models,
-  alternative = joined_models_alt,
-  constant_dis = constant_dis
-)
-
-
-model_RMSE_gen <- function(inputs) {
-
-  purrr::imap_dfr(
-    inputs,
-    function(df, dataset_name) {
-
-      df %>%
-        filter(model_year != YEAR) %>%
-        mutate(
-          sq_error = (predicted_HH - observed_HH)^2
-        ) %>%
-        group_by(model) %>%
-        summarise(
-          mean_sq_error = mean(sq_error, na.rm = TRUE),
-          .groups = "drop"
-        ) %>%
-        mutate(
-          RMSE = sqrt(mean_sq_error),
-          dataset = dataset_name
-        ) %>%
-        dplyr::select(
-          dataset,
-          model,
-          RMSE
-        )
-
-    }
-  ) %>%
-    rename(Model = model)
-}
-
-
-# Joined_models_OOS <- joined_models%>%
-#   filter_out(model_year==YEAR) %>%
-#   group_by(model, IncCat) %>%
-#   summarise(predicted_HH = mean(predicted_HH),
-#             observed_HH = mean(observed_HH))
-#  
 # 
-#  #Root mean squared error calculation 
-#  joined_models_RMSE <- joined_models %>%
-#    mutate(sq_error = (predicted_HH - observed_HH)^2) %>%
-#    filter_out(model_year==YEAR) %>%
-#    group_by(model) %>%
-#    summarise(mean_sq_error= mean(sq_error)) %>%
-#    mutate(RMSE = sqrt(mean_sq_error)) %>%
-#    select(model, RMSE) %>%
-#    rename(Model = model)
- 
- rmse_results <- model_RMSE_gen(inputs_models)
- 
- datasummary_df(rmse_results)
+# results_logit_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
+# 
+#   obs <- unlist(ACS_1year_dis[i, -1])
+#   pred <- unlist(hh_base_pred[i, -1])
+# 
+#   test <- chisq.test(
+#     x = obs,
+#     p = pred / sum(pred)
+#   )
+# 
+#   data.frame(
+#     Year = ACS_1year_dis$YEAR[i],
+#     ChiSq = unname(test$statistic),
+#     p_value = test$p.value
+#   )
+# })
+# 
+# print("logit chi-squared")
+# print(results_logit_2019)
+# 
+# results_mlogit_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
+# 
+#   obs <- unlist(ACS_1year_dis[i, -1])
+#   pred <- unlist(predict_mlogit_HH2019[i, -1])
+# 
+#   test <- chisq.test(
+#     x = obs,
+#     p = pred / sum(pred)
+#   )
+# 
+#   data.frame(
+#     Year = ACS_1year_dis$YEAR[i],
+#     ChiSq = unname(test$statistic),
+#     p_value = test$p.value
+#   )
+# })
+# 
+# print("mlogit chi-squared")
+# print(results_mlogit_2019)
+# 
+# results_bespoke_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
+# 
+#   obs <- unlist(ACS_1year_dis[i, -1])
+#   pred <- unlist(predict_bespoke_HH2019[i, -1])
+# 
+#   test <- chisq.test(
+#     x = obs,
+#     p = pred / sum(pred)
+#   )
+# 
+#   data.frame(
+#     Year = ACS_1year_dis$YEAR[i],
+#     ChiSq = unname(test$statistic),
+#     p_value = test$p.value
+#   )
+# })
+# 
+# print("bespoke chi-squared")
+# print(results_bespoke_2019)
+# 
+# results_ppo_2019 <- lapply(seq_len(nrow(ACS_1year_dis)), function(i) {
+# 
+#   obs <- unlist(ACS_1year_dis[i, -1])
+#   pred <- unlist(predict_ppo_HH2019[i, -1])
+# 
+#   test <- chisq.test(
+#     x = obs,
+#     p = pred / sum(pred)
+#   )
+# 
+#   data.frame(
+#     Year = ACS_1year_dis$YEAR[i],
+#     ChiSq = unname(test$statistic),
+#     p_value = test$p.value
+#   )
+# })
+# 
+# print("ppo chi-squared")
+# print(results_ppo_2019)
+
 ```
-# bar graphs
-```{r}
-
-
-ggplot(joined_models_alt %>% filter(model == "logit"),
-       aes(x = IncCat)) +
-
-  geom_col(aes(y = predicted_HH),
-           fill = "steelblue",
-           alpha = 0.7) +
-
-  geom_line(aes(y = observed_HH,
-                group = 1),
-            color = "red",
-            linewidth = 1.2) +
-
-  geom_point(aes(y = observed_HH),
-             color = "red",
-             size = 3) +
-
-  labs(
-    x = "Income Category",
-    y = "Households",
-    title = "Predicted vs Observed Households (Logit)"
-  ) +
-
-  theme_minimal()
-
-
-ggplot(joined_models_alt,
-       aes(x = IncCat)) +
-
-  geom_col(aes(y = predicted_HH,
-               fill = model),
-           position = position_dodge(width = 0.9)) +
-
-  geom_line(aes(y = observed_HH,
-                group = 1),
-            color = "black",
-            linewidth = 1.2) +
-
-  geom_point(aes(y = observed_HH),
-             color = "black",
-             size = 2.5) +
-
-  labs(
-    x = "Income Category",
-    y = "Households",
-    title = "Observed vs Predicted Households by Model"
-  ) +
-
-  theme_minimal()
-
-```
- 
+  

@@ -5,15 +5,16 @@ date: "`r format(Sys.time(), '%d/%m/%y')`"
 params:
   years: [2019, 2022, 2024]
   reg_years: [2019, 2024]
-  forecast_years: [2025, 2029, 2032, 2035, 2040, 2050, 2060]
+  forecast_years: [2025, 2029, 2032, 2035, 2040, 2045, 2050]
   model_year: [2024]
   
   x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
-  ppo_specs: "FALSE ~ 1 + LF + ChildPresent + SeniorPresent"
+  ppo_specs: "FALSE ~ 1 + LF + ChildPresent + SeniorPresent+HHSize"
   cut_points:
     value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, 300000, 500000, 700000, 900000, Inf)
   ef_cut_points:
     value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, Inf)
+  base_year_median_inc: [99138.41]
 knit: (function(input, ...) {
     cfg <- yaml::read_yaml("../config/local.yml");
     dir.create(cfg$paths$output_reports_dir, showWarnings = FALSE, recursive = TRUE);
@@ -29,18 +30,19 @@ knit: (function(input, ...) {
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
+options(scipen = 999)
 
 # load libraries
-library("dplyr") # data cleaning and handling
+library("tidyverse") 
 library("modelsummary") # outputting results where needed
-library(tidyr) 
-library(broom)
-# library(purrr)
-library(srvyr) # used for logit regressions with complex survey designs
-library(svyVGAM) # used for PPO regressions with complex survey designs 
-library(ggplot2)
-library(equatiomatic)
-library(MASS)
+library("srvyr") # used for logit regressions with complex survey designs
+library("svyVGAM") # used for PPO regressions with complex survey designs 
+library("ggplot2")
+library("equatiomatic")
+library("MASS")
+library("knitr")
+library("khroma")
+library("kableExtra")
 
 # Parameters
 
@@ -51,6 +53,8 @@ cut_points <- params$cut_points
 ef_cut_points <- params$ef_cut_points
 
 ppo_specs <- as.formula(params$ppo_specs)
+
+base_year_median_inc <- params$base_year_median_inc
 
 ## years are your years of data, reg_years are the years you are running the models for
 
@@ -74,6 +78,7 @@ input_means <- file.path(
   cfg$IPUMS$output_file_ACS_1year_means
 )
 
+
 # File lists from config
 data_files <- list(
   `2019` = cfg$IPUMS$output_file_2019_1year,
@@ -95,13 +100,36 @@ for (yr in years) {
 }
 
 
+# filepath for EF forecasts
+
+ef_estimates <-file.path(
+  cfg$paths$input_dir,
+  cfg$EF$EF_data_dir,
+  cfg$EF$input_forecast_means
+)
+
+# filepath for REMI growth
+
+
+input_remi <- file.path(
+  cfg$paths$input_dir,
+  cfg$REMI$remi_data_dir,
+  cfg$REMI$remi_earnings
+)
+
+
 
 
 ```
 
-The purpose is of this document is to take the model selected under 06 model selection
-re-run it on the preferred set of data, update the IPUMS data with REMI, and recalculate
-the coefficients to produce a final estimate for each year.
+
+```{r report_packages, echo=FALSE}
+installed.packages()[names(sessionInfo()$otherPkgs), "Version"]
+```
+
+
+# Estimating distributions. 
+The purpose is of this document is to take the model selected under 06 model selection re-run it on the preferred set of data, update the IPUMS data with REMI, and recalculate the coefficients to produce a final estimate for each year. 
 
 ```{r load_data, echo=FALSE, include=FALSE}
 
@@ -117,70 +145,101 @@ ACS_all <- bind_rows(
 # Load the means and distribution data which covers all years
 ACS_means <-read.csv(file.path(input_means))
 
+
+EF_Estimates <- read.csv(file.path(ef_estimates)) 
+
+
+
 # this is just a placeholder, the actual EF data should go here when it has been pulled
 #if this has not been updated from duplicating existing means DO NOT use it as final
-n <- 3
-EF_Estimates <- bind_rows(replicate(n, ACS_means, simplify = FALSE))
+# n <- 3
+# EF_Estimates <- bind_rows(replicate(n, ACS_means, simplify = FALSE))
+# 
+# EF_Estimates <- EF_Estimates %>% 
+#   mutate(YEAR =  rep(forecast_years, length.out = n())) %>%
+#   filter (! duplicated(YEAR))
 
-EF_Estimates <- EF_Estimates %>% 
-  mutate(YEAR =  rep(forecast_years, length.out = n())) %>%
-  filter (! duplicated(YEAR))
-
-print("The estimated means (currently a placeholder")
+print("The estimated means")
 print(EF_Estimates)
+
+EF_Estimates <- EF_Estimates %>%
+  mutate(LF = LF/100,
+         ChildPresent = ChildPresent/100,
+         SeniorPresent = SeniorPresent/100,
+         SEX = SEX/100) %>%
+  filter(YEAR %in% forecast_years)
 
 ## Remi data
 #again a placeholder not the real data
 
-REMI_data <- data.frame(
-  YEAR = forecast_years,
-  inc_growth = c(0.0210, 0.0209, 0.0200, 0.0197, 0.0194, 0.0185, 0.0176, 0.0176)
-)
+REMI_data <- read.csv(file.path(input_remi))
 
-print("The REMI real income grown (reused from series 15")
+ 
+
+print("The REMI real income growth")
 print(REMI_data)
 
+remi_last <- REMI_data %>%
+  arrange(YEAR) %>%
+  slice_tail(n = 1) %>%
+  pull(CAGR)
+
+Income_moving_1 <- cut_points[2]/(1+remi_last)
+Income_moving_2 <-cut_points[3]/(1+remi_last)
+
+Count_1_to_2 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME >= Income_moving_1 & ACS_all$ADJ_HHINCOME <= cut_points[2] & ACS_all$YEAR == 2024], na.rm = TRUE)
+Count_2_to_3 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME >= Income_moving_2 & ACS_all$ADJ_HHINCOME <= cut_points[3] & ACS_all$YEAR == 2024], na.rm = TRUE)
+Count_in_1 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME <cut_points[2] & ACS_all$YEAR==2024], na.rm = TRUE)
+Count_in_2 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME >=cut_points[2] & ACS_all$ADJ_HHINCOME <cut_points[3] & ACS_all$YEAR==2024], na.rm = TRUE)
+
+moving_ratio_1_2 <- Count_1_to_2/Count_in_1*100
+moving_ratio_2_3 <- Count_2_to_3/Count_in_2*100
+
+
+stopifnot(all(forecast_years %in% REMI_data$YEAR))
+stopifnot(all(forecast_years %in% EF_Estimates$YEAR))
+ 
+
+
 ```
 
- 
-The current formula is:
+This model uses the partial proportional odds model (PPO) with the exact formula as:
+
+$$ P(Y_i \gt K) = \frac{exp(\alpha_j+SEX_i \beta_1 + AGE_i\beta_2+ \sum_{j=1}^KLF_i \gamma_{1j} +\sum_{j=1}^K ChildPresent \gamma_{2j}+\sum_{j=1}^KHHSize \gamma_{3j}  + \sum_{j=1}^KSeniorPresent\gamma_{4j}) }{1+exp(\alpha_j+SEX_i \beta_1 + AGE_i\beta_2+ \sum_{j=1}^KLF_i \gamma_{1j} +\sum_{j=1}^K ChildPresent \gamma_{2j}+\sum_{j=1}^KHHSize \gamma_{3j}  + \sum_{j=1}^KSeniorPresent\gamma_{4j})}, k = 1,2...,K-1$$
+The $\beta$ terms are the coefficients which do not vary by income category, whereas the $\gamma$ terms are the coefficients which do vary by income category. In other-words, the Sex and Age of the head of household are treated as having the same effect across all income categories, while the head of household being in Labor Force, a child being present in the household, a senior being present in the household, and the household size are treated as having differential effects based on income category. 
 
 ```{r formulextractor, echo=FALSE, include=FALSE}
+#hard coding the formula for now, will fix to make it dynamic later
 
-
-#The whole purpose of this block is to quikcly run and extract a model for equatiomatic so that it is automatically updated when formula is
+#The whole purpose of this block is to quickly run and extract a model for equatiomatic so that it is automatically updated when formula is
 
 # Automatically create matching toy data
-set.seed(42)
-vars <- all.vars(model_formula)
-n <- 200
-
-toy_data <- as.data.frame(
-  setNames(
-    replicate(length(vars) - 1, rnorm(n), simplify = FALSE),
-    vars[-1]
-  )
-)
-
-inc_levels <- paste0("Inc", 1:14)
-toy_data$IncCat <- ordered(
-  sample(inc_levels, n, replace = TRUE),
-  levels = inc_levels
-)
-
-# Fit the proxy ordinal model and display the equation
-proxy_fit <- polr(model_formula, data = toy_data, Hess = TRUE)
-extract_eq(proxy_fit)
+# set.seed(42)
+# vars <- all.vars(model_formula)
+# n <- 200
+# 
+# toy_data <- as.data.frame(
+#   setNames(
+#     replicate(length(vars) - 1, rnorm(n), simplify = FALSE),
+#     vars[-1]
+#   )
+# )
+# 
+# inc_levels <- paste0("Inc", 1:14)
+# toy_data$IncCat <- ordered(
+#   sample(inc_levels, n, replace = TRUE),
+#   levels = inc_levels
+# )
+# 
+# # Fit the proxy ordinal model and display the equation
+# proxy_fit <- polr(model_formula, data = toy_data, Hess = TRUE)
+# extract_eq(proxy_fit)
 
  
 
 ```
 
-
-$$
-`r eq__(proxy_fit)`
-$$ 
-
+## Calculating the forecasted distributions 
 
 The following function takes in the following information:
 
@@ -191,21 +250,21 @@ The following function takes in the following information:
  <li> remi: the vector of predicted real income growth
  <li> cut_points: where we cut income categories, starting at zero ending at Inf
  <li> ppo_formula: The formula for the PPO model 
- <li> ppo_spects: details which variables should be allowed to vary by income category
+ <li> ppo_specs: details which variables should be allowed to vary by income category
 </ol>
 
-All of this is defined in the document preamble except the acs data and remi information which should be stored as a separate csvs and loaded in during the 
-second block of code.  For each forecast year the function:
+All of this is defined in the document preamble except the ACS data, the estimates and forecast data, and remi growth rates which are all to be stored as a separate files and loaded in during the second block of code.  Ideally the estimates and forecast data will For each forecast year the function:
 
 <ol>
- <li> Takes the input data and multiplies the 2022 real income by the remi growth factor (1+remi) which has already been compounded.
+ <li> Takes the input data and multiplies the 2022 real income by the remi growth factor (1+CAGR) which has already been compounded.
  <li> Recalculates the new income category for each household based on the existing cut points.
  <li> Applies the IPUMS survey weights to the new data.
  <li> Re-runs the PPO model sequentially saving the new coefficients in a data-frame
 </ol>
 
+This approach is done to introduce real income growth to the model.  It implicitly assumes that real income growth impacts all households equally and that the sample weights would remain the same across the time period.    There is also a table which is a summary of the coefficients for each year.  Unsurprisingly they do not change much, this is because any changes to the coefficients are being caused by the marginal households which are moved over the income threshold. For example differences in the coefficients for category 2 (households between \$`r cut_points[2]` and \$`r cut_points[3]`) are caused by households that were either just under \$`r cut_points[2]` and real income growth caused them to move up into category 2, or households that were in category 2 close to \$`r cut_points[3]` and were moved above \$`r cut_points[3]` by real income growth. As an illustrative example, households with and annual income of \$`r round(Income_moving_1, 2)` will move from income category 1 to income category 2 by 2050 which is about `r round(moving_ratio_1_2,2)`% of category 1.  On the other end households with \$`r round(Income_moving_2, 2)` in income will move from category 2 to category 3, which is about `r round(moving_ratio_2_3,2)`% of category 2. 
 
-```{r model_run, echo=FALSE, include=TRUE}
+```{r model_run, echo=FALSE, include=TRUE, warning=FALSE}
 
 ## function will take in IPUMS, estimate means data, and remi data and
 # run the preferred model
@@ -232,7 +291,7 @@ calc_coef <- function(
     dplyr::filter(YEAR == forecast_year)
 
   
-growth_factor <- remi_data$inc_growth[1]
+growth_factor <- remi_data$CAGR[1]
 
 ACS_forecast <- ACS_data
 
@@ -308,16 +367,73 @@ ppo_models <- calc_coef(
 )
  
 
-#modelsummary(ppo_models$`2025`, stars=TRUE)
+modelsummary(ppo_models, stars=TRUE)
 
 
 
 ```
 
 
-This next block of code takes the foretasted means from EF and predicted the probability for each income category from them.  Specifically it takes the predicted 
+
+## Negative probabilities check
+
+It is entirely possible that in a large data-set a reasonable model may still produce some negative probabilities.  This table checks for three things. 
+
+1. The number of predictions which have negative probabilities. 
+2. The average negative probability.
+3. the smallest (most extreme) negative probability.
+
+If only a handful of households are negative, the average is less than -0.005 (close to zero) and the maximum is less that 0.01, the model is likely ok, though edge cases will depend on the user's judgement. In particular this checks the regressions for each of the foretasted years to ensure the movement of households across the cut-points does not imperial the model. 
+
+```{r negative_prob_test, echo=FALSE}
+
+# this tests negative probabilities to ensure the model is not producing many and that if they are produced, they are small (both on average at their extremes), and infrequent. 
+ lapply(names(ppo_models), function(yr) {
+
+  probs <- predict(
+    ppo_models[[yr]],
+    type = "response"
+  )
+
+  neg_probs <- probs[probs < 0]
+
+  tibble::tibble(
+    year = yr,
+    n_negative = length(neg_probs),
+    avg_negative = ifelse(
+      length(neg_probs) > 0,
+      mean(neg_probs),
+      NA_real_
+    ),
+    min_negative = ifelse(
+      length(neg_probs) > 0,
+      min(neg_probs),
+      NA_real_
+    )
+  )
+
+}) %>%
+  dplyr::bind_rows()
+
+
+ 
+
+```
+
+
+This next block of code takes the foretasted means from EF and predicted the probability for each income category from them.  Specifically it takes the coefficients for a given year, takes the means for that forecast year, inserts the means into the equations with the coefficients to get the cumulative log-odds of belonging to an income category, then calculates the cumulative probability of belong to that category.  Finally it calculates the non-cumulative probability of belonging to each income category.  
+
+The code also outputs a row-sum of probabilities, to ensure they are summing to 1. 
 
 ```{r predictions_at_means, echo=FALSE}
+forecast_2025 <-ACS_means %>%
+  filter(YEAR==2024)
+
+predict_2025 <-predict(
+  ppo_models$`2025`,
+  newdata= forecast_2025,
+  type="response"
+)
 
 predict_ppo <- function(
   models,
@@ -366,7 +482,83 @@ row_check <- Predicted_HH %>%
 
 row_check
 
+bounds_lookup <- tibble(
+  IncCat = paste0("Inc", seq_len(length(cut_points) - 1)),
+  LowerBound = cut_points[-length(cut_points)],
+  UpperBound = cut_points[-1]
+)
+
+Predicted_HH_long <- Predicted_HH %>%
+  pivot_longer(
+    !forecast_year,
+    names_to = "IncCat",
+    values_to = "value"
+  ) %>%
+  left_join(
+    bounds_lookup,
+    by = "IncCat"
+  )
+
+new_labels <- paste0(
+  "Inc",
+  seq_len(length(ef_cut_points) - 1)
+)
+
+  Predicted_HH_long$IncCat <- ordered(
+    Predicted_HH_long$IncCat,
+    levels = paste0("Inc", 1:14)
+  )
+
+
 ```
+ 
+## Visual representation of predicted distributions 
+
+The following bar graph is designed to provide a visual check as to how the distribution by income category shifts over time and to ensure there are no unusual outcomes that could indicate a problem in either the code or the updating process.   
+
+```{r bar_graphs, out.width="200%", echo=FALSE}
+
+ 
+income_labels <- Predicted_HH_long %>%
+  distinct(IncCat, LowerBound, UpperBound) %>%
+  arrange(LowerBound)
+
+labels <- setNames(
+  paste0(
+    scales::comma(income_labels$LowerBound/1000),
+    "\n-\n",
+    scales::comma(income_labels$UpperBound/1000)
+  ),
+  income_labels$IncCat
+)
+
+
+ggplot(
+  Predicted_HH_long,
+  aes(
+    x = IncCat,
+    y = value,
+    fill = factor(forecast_year)
+  )
+) +
+  geom_col(position = "dodge",
+           width = 1) +
+  khroma::scale_fill_bright(
+    name = "Forecast Year"
+  ) +
+  scale_x_discrete(labels = labels)+
+  labs(
+    y = "Percent",
+    x= "Income Catagory ($1,000)",
+    title = "Percentages of Predicted Households by Income Catagory"
+  ) +
+  theme_minimal()
+
+ 
+
+```
+
+
 
 
 ```{r distribtion_fit, echo=FALSE}
@@ -694,13 +886,22 @@ all_fits <- bind_rows(
 
 )
 
-table(all_fits$convergence)
-
-
-
 
 ```
 
+Table to confirm convergence of model.  We want the top value to be zero which indicates that none of the regressions failed to converge. 
+
+`r table(all_fits$convergence)`
+
+## Fitting the distribution
+
+In order to recover median income we fit the observed frequencies of households to a number of distributions commonly used to estimate household income distributions, particularly in situations where data is censored (gamma, lognormal, Weibul, Dagum, and Singh-Maddala).  Specifically we use the R function optim which uses a quasi-Newtonian limited memory Broyden–Fletcher–Goldfarb–Shanno algorithm (L-BFGS-B).  This is a longer way of saying that it takes the parameters that define the distribution, tests how well that distribution matched the observed data, increments the parameters with a very small step, tests the distribution again, and so on.  Here we are minimizing the sum of squared errors (SSE) $\sum(O - P)^2$ where $O$ is are the observed frequencies for a category from the regressions, and where $P$ are the frequencies obtained from fitting the distribution with a given set of parameters.  When the model finds a local minimum where deviations away increase the SSE it stops and reports those parameters as the best fit. 
+
+Once a best fit distribution is chosen, we can calculate a median income using well known properties of those distributions.  In Series 15 the distributions were also used to calculate the frequency of membership in each income category due to the logit methods used to ensure they summed to 1.  The current PPO model inherently sums to 1 and we therefore take the frequencies directly from the model itself and only use the distribution to calculate median income.  
+
+# Visual inspection of distributions
+
+This section produces graphs that show the predicted distribution for each of the forecast years from the regression (the grey bars) and then plot the distributional frequencies using the optimum parameters ontop of them (red line).   
 
 ```{r graph_fit, echo=FALSE}
 ## Now check the fit at the tails
@@ -836,38 +1037,66 @@ plot_distribution_fit(
   cut_points
 )
 
+data_clean <- all_fits %>%
+  dplyr::select( forecast_year, distribution, SSE, low_tail_sse, high_tail_sse, median, par1, par2, par3) %>%
+  mutate(across(c(SSE, low_tail_sse, high_tail_sse), ~ round(.x, digits = 5)),
+         across(c(median, par1, par2, par3), ~ round(.x, digits = 2))) %>%
+  arrange(distribution, forecast_year) 
 
+table_all_fits <- data_clean %>%  
+  kbl() %>%
+  kable_styling(full_width = FALSE)
+
+unique_ids <- unique(all_fits$distribution)
+tol_colors <- as.character(colour("light")(length(unique_ids)))
+
+for (i in seq_along(unique_ids)) {
+  matching_rows <- which(data_clean$distribution == unique_ids[i])
+  table_all_fits <- table_all_fits %>%
+    row_spec(matching_rows, background = tol_colors[i], color = "black")
+}
+
+
+ 
 
 
 ```
+In addition to the visual approach a non-visual approach was also tried.  The following table reports various tests of goodness of fit:
+
+`r table_all_fits` 
+
+The SSE is the overall SSE which was used to find the optimal parameters, the low tail SSE is the the SSE specifically for the lowest income category.  The high tail SSE is the SSE for the three highest income brackets.  Each of these were chosen as they have traditionally been the two hardest parts of the distribution to match. The median is the reported median income, and the par1, par2, and par3 are the parameter terms. For example for gamma these are the alpha and beta parameters, and for log-normal these are the mean and variance. 
+
+## Median Income Calculation 
+
 
 ```{r reshape_data, echo=FALSE}
 ## Reshape the data for EF
 
-prefered_dis <- "gamma"
+prefered_dis <- "lnorm"
 
-bounds_lookup <- tibble(
-  IncCat = paste0("Inc", seq_len(length(cut_points) - 1)),
-  LowerBound = cut_points[-length(cut_points)],
-  UpperBound = cut_points[-1]
-)
-
-Predicted_HH_long <- Predicted_HH %>%
-  pivot_longer(
-    !forecast_year,
-    names_to = "IncCat",
-    values_to = "value"
-  ) %>%
-  left_join(
-    bounds_lookup,
-    by = "IncCat"
-  )
-
-new_labels <- paste0(
-  "Inc",
-  seq_len(length(ef_cut_points) - 1)
-)
-
+# bounds_lookup <- tibble(
+#   IncCat = paste0("Inc", seq_len(length(cut_points) - 1)),
+#   LowerBound = cut_points[-length(cut_points)],
+#   UpperBound = cut_points[-1]
+# )
+# 
+# Predicted_HH_long <- Predicted_HH %>%
+#   pivot_longer(
+#     !forecast_year,
+#     names_to = "IncCat",
+#     values_to = "value"
+#   ) %>%
+#   left_join(
+#     bounds_lookup,
+#     by = "IncCat"
+#   )
+# 
+# new_labels <- paste0(
+#   "Inc",
+#   seq_len(length(ef_cut_points) - 1)
+# )
+# 
 
 EF_bounds <- tibble(
   EFIncCat = factor(
@@ -911,12 +1140,29 @@ EF_HHIncome <- Predicted_HH_long %>%
 # now to create a new DF with each years median income based on the preferred distribution 
 
 forecast_median_income <- all_fits %>%
-  dplyr::rename(year = forecast_year, median_income = median) %>%
+  dplyr::rename(YEAR = forecast_year, median_income = median) %>%
   dplyr::filter(distribution == prefered_dis) %>%
-  dplyr::select(year, median_income)
-  
+  dplyr::select(YEAR, median_income)
+
+base_year_median <- forecast_median_income %>%
+  arrange(YEAR) %>%
+  slice(1) %>%
+  pull(median_income)
+
+ 
+adjustment_factor = (base_year_median_inc-base_year_median)/base_year_median_inc 
+
+forecast_median_income_adjust <- forecast_median_income %>%
+  mutate(median_income = median_income*(1+adjustment_factor))
+
+
 
 ```
+
+
+Using the information from the fitted distributions, the distribution with the lowest RMSE was chosen, the log-normal distribution.  The gamma distribution did perform slightly better at the low end, while the log-normal performed slightly better at the high end.  Since the log-normal performed marginally better overall that was chosen.  Using the fitted distribution, the median household income was recovered in 2022 dollars.  This was compared to the latest release of the San Diego median HH income (2024) in 2022 dollars.  The median incomes for each year were then adjusted down by the same percentage calculated as the percent off that the observed income was from predicted.  In this case that worked out to `r round(adjustment_factor*100,2)`%. The following table displays the unadjusted incomes: `r kable(forecast_median_income, caption = paste("Forecast median income based on", prefered_dis, "(real 2022 dollars)"))` 
+
+While this table displays the adjusted median incomes `r kable(forecast_median_income_adjust, caption = paste("Adjusted forecast median income based on", prefered_dis, "(real 2022 dollars)"))`
 
 
 ```{r export_estimates, echo=FALSE}
@@ -942,7 +1188,7 @@ forecast_median_income <- all_fits %>%
 
  # save the CSV file
   write.csv(
-    forecast_median_income,
+    forecast_median_income_adjust,
     file_median_inc
   )
 
