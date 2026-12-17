@@ -78,12 +78,10 @@ Completed:
 - [X] Create IPUMS observed HH per income bracket for 2019, 2022, 2024
 - [X] Review for any missing values.
 - [X] Compare outputs against the legacy workflow.
-      
-Remaining:
-
-- [ ] Parameterize workflow fully for future reuse.
-- [ ] Add basic data-quality checks. (partial)
-- [ ] Document variable definitions, temporal coverage, and known limitations.
+- [X] Parameterize workflow fully for future reuse.
+- [X] Add basic data-quality checks.  
+- [X] Document variable definitions, temporal coverage, and known limitations.
+ 
 
 ### Phase 2 — Full model
 
