@@ -6,11 +6,11 @@ params:
   years: [2019, 2022, 2024]
   reg_years: [2019, 2024]
   
-  x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent+ChildPresent*HHSize"
+  x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
   continuous_vars: !r c( "HHSize", "AGE" )
   ppo_specs: !r list(
-    "2019" = FALSE ~ 1 +  LF + ChildPresent + SeniorPresent,
-    "2024" = FALSE ~ 1 +  LF + ChildPresent + HHSize + SeniorPresent 
+    "2019" = FALSE ~ 1 +  LF + SeniorPresent,
+    "2024" = FALSE ~ 1 +  LF + SeniorPresent 
     )
   cut_points:
     value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, 300000, 500000, 700000, 900000, Inf)

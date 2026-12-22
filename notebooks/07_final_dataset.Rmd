@@ -7,9 +7,10 @@ params:
   reg_years: [2019, 2024]
   forecast_years: [2025, 2029, 2032, 2035, 2040, 2045, 2050]
   model_year: [2024]
-  
+  base_year: [2024]
+  continuous_vars: !r c( "HHSize", "AGE" )
   x_vector: "HHSize + SEX+LF+AGE+SeniorPresent+ChildPresent"
-  ppo_specs: "FALSE ~ 1 + LF + ChildPresent + SeniorPresent+HHSize"
+  ppo_specs: "FALSE ~ 1 + LF + SeniorPresent"
   cut_points:
     value: !r c(0, 15000, 30000, 45000, 60000, 75000, 100000, 125000, 150000, 200000, 300000, 500000, 700000, 900000, Inf)
   ef_cut_points:
@@ -56,13 +57,15 @@ ppo_specs <- as.formula(params$ppo_specs)
 
 base_year_median_inc <- params$base_year_median_inc
 
+continuous_vars <-params$continuous_vars
+
 ## years are your years of data, reg_years are the years you are running the models for
 
 years <- params$years
 reg_years <- params$reg_years
 forecast_years <- params$forecast_years
 model_year <- params$model_year
-
+base_year <- params$base_year
 model_formula <- as.formula(
   paste("IncCat ~", x_vector)
 )
@@ -183,12 +186,13 @@ remi_last <- REMI_data %>%
   arrange(YEAR) %>%
   slice_tail(n = 1) %>%
   pull(CAGR)
+ 
 
-Income_moving_1 <- cut_points[2]/(1+remi_last)
-Income_moving_2 <-cut_points[3]/(1+remi_last)
+Income_moving_1 <- cut_points[2]/(1+remi_last)^(2050-base_year)
+Income_moving_2 <-cut_points[3]/(1+remi_last)^(2050-base_year)
 
-Count_1_to_2 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME >= Income_moving_1 & ACS_all$ADJ_HHINCOME <= cut_points[2] & ACS_all$YEAR == 2024], na.rm = TRUE)
-Count_2_to_3 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME >= Income_moving_2 & ACS_all$ADJ_HHINCOME <= cut_points[3] & ACS_all$YEAR == 2024], na.rm = TRUE)
+Count_1_to_2 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME >= Income_moving_1 & ACS_all$ADJ_HHINCOME <= cut_points[2] & ACS_all$YEAR == 2024 & ACS_all$LF==1], na.rm = TRUE)
+Count_2_to_3 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME >= Income_moving_2 & ACS_all$ADJ_HHINCOME <= cut_points[3] & ACS_all$YEAR == 2024 & ACS_all$LF==1], na.rm = TRUE)
 Count_in_1 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME <cut_points[2] & ACS_all$YEAR==2024], na.rm = TRUE)
 Count_in_2 <- sum(ACS_all$HHWT[ACS_all$ADJ_HHINCOME >=cut_points[2] & ACS_all$ADJ_HHINCOME <cut_points[3] & ACS_all$YEAR==2024], na.rm = TRUE)
 
@@ -262,15 +266,13 @@ All of this is defined in the document preamble except the ACS data, the estimat
  <li> Re-runs the PPO model sequentially saving the new coefficients in a data-frame
 </ol>
 
-This approach is done to introduce real income growth to the model.  It implicitly assumes that real income growth impacts all households equally and that the sample weights would remain the same across the time period.    There is also a table which is a summary of the coefficients for each year.  Unsurprisingly they do not change much, this is because any changes to the coefficients are being caused by the marginal households which are moved over the income threshold. For example differences in the coefficients for category 2 (households between \$`r cut_points[2]` and \$`r cut_points[3]`) are caused by households that were either just under \$`r cut_points[2]` and real income growth caused them to move up into category 2, or households that were in category 2 close to \$`r cut_points[3]` and were moved above \$`r cut_points[3]` by real income growth. As an illustrative example, households with and annual income of \$`r round(Income_moving_1, 2)` will move from income category 1 to income category 2 by 2050 which is about `r round(moving_ratio_1_2,2)`% of category 1.  On the other end households with \$`r round(Income_moving_2, 2)` in income will move from category 2 to category 3, which is about `r round(moving_ratio_2_3,2)`% of category 2. 
+This approach is done to introduce real income growth to the model.  It implicitly assumes that real income growth impacts all households where the head of household is in the labor market equally and that the sample weights would remain the same across the time period.    There is also a table which is a summary of the coefficients for each year.  Unsurprisingly they do not change much, this is because any changes to the coefficients are being caused by the marginal households which are moved over the income threshold. For example differences in the coefficients for category 2 (households between \$`r cut_points[2]` and \$`r cut_points[3]`) are caused by households that were either just under \$`r cut_points[2]` and real income growth caused them to move up into category 2, or households that were in category 2 close to \$`r cut_points[3]` and were moved above \$`r cut_points[3]` by real income growth. As an illustrative example, households with and annual income of \$`r round(Income_moving_1, 2)` will move from income category 1 to income category 2 by 2050 which is about `r round(moving_ratio_1_2,2)`% of category 1.  On the other end households with \$`r round(Income_moving_2, 2)` in income will move from category 2 to category 3, which is about `r round(moving_ratio_2_3,2)`% of category 2. 
 
 ```{r model_run, echo=FALSE, include=TRUE, warning=FALSE}
 
 ## function will take in IPUMS, estimate means data, and remi data and
 # run the preferred model
-# recover a vector if coefficients 
- 
-
+# recover a vector of coefficients 
 calc_coef <- function(
   data,
   model_year,
@@ -278,50 +280,20 @@ calc_coef <- function(
   remi,
   cut_points,
   ppo_formula,
-  ppo_specs
+  ppo_specs,
+  mlogit_formula
 ) {
 
   ACS_data <- data %>%
-    dplyr::filter(YEAR == model_year) %>%
-    dplyr::select(-IncCat)
+    dplyr::filter(YEAR == model_year) 
+    
 
- results <- lapply(forecast_years, function(forecast_year) {
+  # =================================================
+  # Base-year PPO model for coefficient anchoring
+  # =================================================
 
-  remi_data <- remi %>%
-    dplyr::filter(YEAR == forecast_year)
-
-  
-growth_factor <- remi_data$CAGR[1]
-
-ACS_forecast <- ACS_data
-
-if (forecast_year != model_year) {
-  ACS_forecast <- ACS_forecast %>%
-    dplyr::mutate(
-      ADJ_HHINCOME = ADJ_HHINCOME * (1 + growth_factor)
-    )
-}
-
-  # add a new IncCat variable
-  
-  incrementing_labels <- paste0(
-    "Inc",
-    seq_len(length(cut_points) - 1)
-  )
-
-  ACS_forecast   <- ACS_forecast   %>%
-    dplyr::mutate(
-      IncCat = cut(
-        ADJ_HHINCOME,
-        breaks = cut_points,
-        labels = incrementing_labels,
-        right = FALSE,
-        ordered_result = TRUE
-      )
-    )
-  
-  Weighted_IPUMS <- as_survey(
-    ACS_forecast,
+  Base_IPUMS <- as_survey(
+    ACS_data,
     id = CLUSTER,
     weights = HHWT,
     strata = STRATA,
@@ -329,47 +301,668 @@ if (forecast_year != model_year) {
     center = TRUE,
     scale = FALSE
   )
-  
-  # ==================================================
-  # PPO Model
-  # ==================================================
 
-     ppo_formula <- model_formula
+  base_ppo_model <- svy_vglm(
+    formula = ppo_formula,
+    family = cumulative(
+      link = "logitlink",
+      parallel = ppo_specs
+    ),
+    design = Base_IPUMS
+  )
 
-    ppo_model <- svy_vglm(
-      formula = ppo_formula,
-      family = cumulative(
-        link = "logitlink",
-        parallel = ppo_specs 
-      ),
-      design = Weighted_IPUMS
+  base_coef <- coef(base_ppo_model)
+
+  first_threshold_name <- grep(
+    "^\\(Intercept\\)",
+    names(base_coef),
+    value = TRUE
+  )[1]
+
+  results <- lapply(forecast_years, function(forecast_year) {
+
+    remi_data <- remi %>%
+      dplyr::filter(YEAR == forecast_year)
+
+    growth_factor <- remi_data$CAGR[1]
+    years_forward <- forecast_year - model_year
+
+    print(years_forward)
+
+    ACS_forecast <- ACS_data %>%
+      dplyr::select(-IncCat)
+
+
+    if (forecast_year != model_year) {
+
+      ACS_forecast <- ACS_forecast %>%
+        dplyr::mutate(
+          ADJ_HHINCOME = dplyr::if_else(
+            LF == 1,
+            ADJ_HHINCOME * (1 + growth_factor)^years_forward,
+            ADJ_HHINCOME
+          )
+        )
+
+    }
+
+    # =================================================
+    # Recalculate income categories
+    # =================================================
+
+    incrementing_labels <- paste0(
+      "Inc",
+      seq_len(length(cut_points) - 1)
     )
-  
-  ppo_model
-  
- 
 
-})
+    ACS_forecast <- ACS_forecast %>%
+      dplyr::mutate(
+        IncCat = cut(
+          ADJ_HHINCOME,
+          breaks = cut_points,
+          labels = incrementing_labels,
+          right = FALSE,
+          ordered_result = TRUE
+        )
+      )
 
+    # =================================================
+    # Survey design
+    # =================================================
 
-names(results) <- forecast_years
-results
+    Weighted_IPUMS <- as_survey(
+      ACS_forecast,
+      id = CLUSTER,
+      weights = HHWT,
+      strata = STRATA,
+      nest = TRUE,
+      center = TRUE,
+      scale = FALSE
+    )
+
+    # =================================================
+    # Cross-tab summary table
+    # =================================================
+
+    weighted_summary <- ACS_forecast %>%
+      dplyr::group_by(IncCat) %>%
+      dplyr::summarise(
+
+        households = sum(HHWT, na.rm = TRUE),
+
+        dplyr::across(
+          c(HHSize, AGE),
+          ~ weighted.mean(.x, HHWT, na.rm = TRUE),
+          .names = "{.col}_mean"
+        ),
+
+        dplyr::across(
+          c(LF, SEX, SeniorPresent, ChildPresent),
+          ~ weighted.mean(.x, HHWT, na.rm = TRUE),
+          .names = "{.col}_mean"
+        ),
+
+        .groups = "drop"
+
+      ) %>%
+      dplyr::mutate(
+        household_pct = households / sum(households),
+        forecast_year = forecast_year,
+        .before = 1
+      )
+
+    # =================================================
+    # Specific compositions
+    # =================================================
+
+    composition_summary <- ACS_forecast %>%
+      dplyr::summarise(
+
+        Young_Senior =
+          sum(
+            HHWT[
+              HHSize <= 2 &
+              AGE < 30 &
+              SeniorPresent == 1
+            ],
+            na.rm = TRUE
+          ) / sum(HHWT, na.rm = TRUE),
+
+        Young_NoSenior =
+          sum(
+            HHWT[
+              HHSize <= 2 &
+              AGE < 30 &
+              SeniorPresent == 0
+            ],
+            na.rm = TRUE
+          ) / sum(HHWT, na.rm = TRUE),
+
+        Elderly_Senior =
+          sum(
+            HHWT[
+              HHSize <= 2 &
+              AGE > 80 &
+              SeniorPresent == 1
+            ],
+            na.rm = TRUE
+          ) / sum(HHWT, na.rm = TRUE)
+
+      ) %>%
+      dplyr::mutate(
+        YEAR = forecast_year,
+        .before = 1
+      )
+
+# =================================================
+# PPO Model
+# =================================================
+
+ppo_model <- svy_vglm(
+  formula = ppo_formula,
+  family = cumulative(
+    link = "logitlink",
+    parallel = ppo_specs
+  ),
+  design = Weighted_IPUMS
+)
+
+# =================================================
+# PPO Adjusted Model
+# First threshold/intercept replaced with
+# base-year value
+# =================================================
+
+ppo_adjust <- ppo_model
+
+# identify first threshold once from the fitted model
+first_threshold_name <- grep(
+  "^\\(Intercept\\)",
+  names(ppo_model$coef),
+  value = TRUE
+)[1]
+
+# update coefficient vector stored in svy_vglm object
+ppo_adjust$coef[first_threshold_name] <-
+  base_coef[first_threshold_name]
+
+# update coefficient vector stored in underlying VGAM fit
+if (!is.null(ppo_adjust$fit@coefficients)) {
+
+  ppo_adjust$fit@coefficients[first_threshold_name] <-
+    base_coef[first_threshold_name]
 
 }
 
-ppo_models <- calc_coef(
+    # =================================================
+    # Multinomial Logit Model
+    # =================================================
+
+    mlogit_model <- svy_vglm(
+      formula = mlogit_formula,
+      family = multinomial(refLevel = 1),
+      design = Weighted_IPUMS
+    )
+
+    list(
+      ppo_model = ppo_model,
+      ppo_adjust = ppo_adjust,
+      mlogit_model = mlogit_model,
+      summary = weighted_summary,
+      composition = composition_summary
+    )
+
+  })
+
+  names(results) <- forecast_years
+
+  # =================================================
+  # Extract model lists
+  # =================================================
+
+  ppo_models <- setNames(
+    lapply(results, `[[`, "ppo_model"),
+    forecast_years
+  )
+
+  ppo_adjust_models <- setNames(
+    lapply(results, `[[`, "ppo_adjust"),
+    forecast_years
+  )
+
+  mlogit_models <- setNames(
+    lapply(results, `[[`, "mlogit_model"),
+    forecast_years
+  )
+
+  income_summaries <- setNames(
+    lapply(results, `[[`, "summary"),
+    forecast_years
+  )
+
+  composition_summaries <- setNames(
+    lapply(results, `[[`, "composition"),
+    forecast_years
+  )
+
+  # =================================================
+  # Return everything
+  # =================================================
+
+  list(
+    ppo_models = ppo_models,
+    ppo_adjust_models = ppo_adjust_models,
+    mlogit_models = mlogit_models,
+    summaries = income_summaries,
+    compositions = composition_summaries,
+    base_ppo_model = base_ppo_model
+  )
+
+}
+
+# =================================================
+# Run Forecasts
+# =================================================
+
+forecast_results <- calc_coef(
   data = ACS_all,
   model_year = model_year,
   forecast_years = forecast_years,
   remi = REMI_data,
+  cut_points = cut_points,
+  ppo_formula = model_formula,
   ppo_specs = ppo_specs,
-  cut_points = cut_points
+  mlogit_formula = model_formula
 )
- 
 
-modelsummary(ppo_models, stars=TRUE)
+# =================================================
+# Extract Results
+# =================================================
+
+ppo_models <- forecast_results$ppo_models
+
+ppo_adjust_models <- forecast_results$ppo_adjust_models
+
+mlogit_models <- forecast_results$mlogit_models
+
+summaries <- forecast_results$summaries
+
+all_summaries <- bind_rows(
+  forecast_results$summaries
+)
+
+composition_summaries <- bind_rows(
+  forecast_results$compositions
+)
+
+# =================================================
+# Model Summaries
+# =================================================
+
+modelsummary(
+  ppo_models,
+  stars = TRUE
+)
+
+modelsummary(
+  ppo_adjust_models,
+  stars = TRUE
+)
+
+modelsummary(
+  mlogit_models,
+  stars = TRUE
+)
 
 
+```
+
+## Demographic checks
+
+The following graphs are designed to serve as checks to make sure that the change in demographics due to real incomes is actually occurring.  Since we are increasing real incomes over time but only for households with the head of household in the labor-force, we would expect that:
+
+1. The share of households in the labor-force will decrease for lower brackets, and increase for higher brackets
+2. The age of the head of household will increase over time for lower brackets (less likely to be in the labor force if older)
+3. The likelihood that a household has a senior in it is likely to increase for lower income brackets over time (similar to age, also includes partners)
+4. There should be no effect on the likelihood of children being in the household (uncorrelated with labor force)
+5. The share of households should decrease slightly over time in lower income catagories and increase in higher ones (bracket creep)
+
+
+```{r charectersitics_over_time, echo=FALSE}
+
+ggplot(
+  all_summaries,
+  aes(
+    x = as.numeric(forecast_year),
+    y = SeniorPresent_mean,
+    color = IncCat
+  )
+) +
+  labs(title = "Avg Senior Present Over Time by Income Catagory",
+       x = "year",
+       y= "Percent of households with Senior") +
+  geom_line()+
+   geom_point()
+
+ggplot(
+  all_summaries,
+  aes(
+    x = as.numeric(forecast_year),
+    y = LF_mean,
+    color = IncCat
+  )
+) +
+  labs(title = "Avg Labor Force Over Time by Income Catagory",
+       x="year",
+       y="Percent of HoH in labor force") +
+  geom_line()+
+   geom_point()
+
+
+
+ggplot(
+  all_summaries,
+  aes(
+    x = as.numeric(forecast_year),
+    y = AGE_mean,
+    color = IncCat
+  )
+) +
+  labs(title = "Avg Age Over Time by Income Catagory",
+       x="year",
+       y="Avg age of HoH") +
+  geom_line()+
+   geom_point()
+
+
+
+ggplot(
+  all_summaries,
+  aes(
+    x = as.numeric(forecast_year),
+    y = ChildPresent_mean,
+    color = IncCat
+  )
+) +
+  labs(title = "Avg Child Present Over Time by Income Catagory",
+       x="year",
+       y="Percent of households with child") +
+  geom_line() +
+   geom_point()
+
+
+ggplot(
+  all_summaries,
+  aes(
+    x = forecast_year,
+    y = household_pct,
+    color = IncCat,
+    group = IncCat
+  )
+) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Share of Households by Income Category",
+    x = "Forecast Year",
+    y = "Percent of Households"
+  )
+
+```
+
+## Marginal effects
+
+The following tables are the marginal effects for each forecast year of the varriables.   For each forecast year, the mean demographics for that forecast year are calculated.  For binary varriables they are then calculated with the binary set to 1 or 0, and the difference between the probability of being in that income catagory is displayed.  For contious varriables the 
+
+
+```{r marginal_effects, echo=FALSE, results='asis'}
+
+income_labels <- c(
+
+  paste0("< ", scales::comma(cut_points[2])),
+
+  paste0(
+    scales::comma(cut_points[2:(length(cut_points) - 2)]),
+    " - < ",
+    scales::comma(cut_points[3:(length(cut_points) - 1)])
+  ),
+
+  paste0(
+    scales::comma(cut_points[length(cut_points) - 1]),
+    "+"
+  )
+
+)
+
+names(income_labels) <- paste0(
+  "Inc",
+  seq_along(income_labels)
+)
+
+
+## ==========================================================
+## Helper
+## ==========================================================
+
+parse_x_vector <- function(x_vector) {
+
+  strsplit(
+    x_vector,
+    "\\+"
+  )[[1]] |>
+    trimws()
+
+}
+
+
+
+## ==========================================================
+## Marginal effects / predicted probabilities
+## ==========================================================
+
+create_marginal_effects_table <- function(
+    year,
+    models,
+    forecast_means,
+    x_vector,
+    ppo_specs
+) {
+
+  ppo_model <- models[[as.character(year)]]
+
+  means_row <- forecast_means %>%
+    dplyr::filter(YEAR == year)
+
+  x_vars <- parse_x_vector(x_vector)
+
+  binary_vars <- setdiff(
+    x_vars,
+    continuous_vars
+  )
+
+  non_parallel_vars <- attr(
+    terms(ppo_specs),
+    "term.labels"
+  )
+
+  ## ------------------------------------------
+  ## HHSize
+  ## ------------------------------------------
+
+  hhsize_results <- dplyr::bind_rows(
+
+    lapply(1:5, function(val) {
+
+      newdata <- means_row
+      newdata$HHSize <- val
+
+      probs <- predict(
+        ppo_model,
+        newdata = newdata,
+        type = "response"
+      )
+
+      tibble::tibble(
+        Variable = "HHSize",
+        Parallelity = ifelse(
+          "HHSize" %in% non_parallel_vars,
+          "Non-Parallel",
+          "Parallel"
+        ),
+        Value = paste0("HHSize=", val),
+        IncomeCategory = colnames(probs),
+        Effect = as.numeric(probs)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## AGE
+  ## ------------------------------------------
+
+  age_results <- dplyr::bind_rows(
+
+    lapply(seq(20, 90, 10), function(val) {
+
+      newdata <- means_row
+      newdata$AGE <- val
+
+      probs <- predict(
+        ppo_model,
+        newdata = newdata,
+        type = "response"
+      )
+
+      tibble::tibble(
+        Variable = "AGE",
+        Parallelity = ifelse(
+          "AGE" %in% non_parallel_vars,
+          "Non-Parallel",
+          "Parallel"
+        ),
+        Value = paste0("Age=", val),
+        IncomeCategory = colnames(probs),
+        Effect = as.numeric(probs)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## Binary variables
+  ## ------------------------------------------
+
+  binary_results <- dplyr::bind_rows(
+
+    lapply(binary_vars, function(v) {
+
+      data0 <- means_row
+      data1 <- means_row
+
+      data0[[v]] <- 0
+      data1[[v]] <- 1
+
+      pred0 <- predict(
+        ppo_model,
+        newdata = data0,
+        type = "response"
+      )
+
+      pred1 <- predict(
+        ppo_model,
+        newdata = data1,
+        type = "response"
+      )
+
+      me <- pred1 - pred0
+
+      tibble::tibble(
+        Variable = v,
+        Parallelity = ifelse(
+          v %in% non_parallel_vars,
+          "Non-Parallel",
+          "Parallel"
+        ),
+        Value = "1 - 0",
+        IncomeCategory = colnames(me),
+        Effect = as.numeric(me)
+      )
+
+    })
+
+  )
+
+  ## ------------------------------------------
+  ## Combine results
+  ## ------------------------------------------
+
+  results_wide <- dplyr::bind_rows(
+    hhsize_results,
+    age_results,
+    binary_results
+  ) %>%
+    tidyr::pivot_wider(
+      names_from = IncomeCategory,
+      values_from = Effect
+    ) %>%
+    dplyr::arrange(
+      Parallelity,
+      Variable,
+      Value
+    )
+
+  results_wide <- results_wide %>%
+    dplyr::rename_with(
+      ~ income_labels[.x],
+      .cols = any_of(names(income_labels))
+    )
+
+  modelsummary::datasummary_df(
+    results_wide,
+    title = paste(
+      "Forecast Marginal Effects / Predicted Probabilities",
+      year
+    ),
+    notes = list(
+      "Binary variables are discrete changes from 0 to 1.",
+      "HHSize reported at values 1 through 5.",
+      "AGE reported at values 20 through 90 by tens.",
+      "All remaining covariates held at forecasted means.",
+      "Parallelity indicates whether the variable was constrained in the PPO model."
+    ),
+    output = "markdown"
+  )
+
+}
+
+## ==========================================================
+## Generate tables for all forecast years
+## ==========================================================
+
+for (yr in forecast_years) {
+
+  cat(
+    paste0(
+      "\n\n## Forecast Marginal Effects - ",
+      yr,
+      "\n\n"
+    )
+  )
+
+  print(
+    create_marginal_effects_table(
+      year = yr,
+      models = forecast_results$models,
+      forecast_means = EF_Estimates,
+      x_vector = x_vector,
+      ppo_specs = ppo_specs
+    )
+  )
+
+}
 
 ```
 
@@ -435,22 +1028,27 @@ predict_2025 <-predict(
   type="response"
 )
 
-predict_ppo <- function(
+# ==========================================================
+# Generic prediction function
+# ==========================================================
+
+predict_income_shares <- function(
   models,
   means,
   forecast_years
 ) {
 
   predictions <- bind_rows(
+
     lapply(forecast_years, function(forecast_year) {
 
-      ppo_model <- models[[as.character(forecast_year)]]
+      model <- models[[as.character(forecast_year)]]
 
       mean_data <- means %>%
         dplyr::filter(YEAR == forecast_year)
 
       pred <- predict(
-        ppo_model,
+        model,
         newdata = mean_data,
         type = "response"
       )
@@ -462,33 +1060,94 @@ predict_ppo <- function(
         )
 
     })
+
   )
 
   predictions
+
 }
 
-Predicted_HH <- predict_ppo(
+# ==========================================================
+# PPO Predictions
+# ==========================================================
+
+Predicted_HH_PPO <- predict_income_shares(
   models = ppo_models,
   means = EF_Estimates,
   forecast_years = forecast_years
 )
 
-row_check <- Predicted_HH %>%
+row_check_ppo <- Predicted_HH_PPO %>%
   dplyr::mutate(
-    prob_sum = rowSums(across(starts_with("Inc")))
+    prob_sum = rowSums(
+      dplyr::across(starts_with("Inc"))
+    )
   ) %>%
-  dplyr::select(forecast_year, prob_sum)
-  
+  dplyr::select(
+    forecast_year,
+    prob_sum
+  )
 
-row_check
+# ==========================================================
+# PPO Adjusted Predictions
+# ==========================================================
+
+Predicted_HH_PPO_Adjust <- predict_income_shares(
+  models = ppo_adjust_models,
+  means = EF_Estimates,
+  forecast_years = forecast_years
+)
+
+row_check_ppo_adjust <- Predicted_HH_PPO_Adjust %>%
+  dplyr::mutate(
+    prob_sum = rowSums(
+      dplyr::across(starts_with("Inc"))
+    )
+  ) %>%
+  dplyr::select(
+    forecast_year,
+    prob_sum
+  )
+
+# ==========================================================
+# Multinomial Logit Predictions
+# ==========================================================
+
+Predicted_HH_MLogit <- predict_income_shares(
+  models = mlogit_models,
+  means = EF_Estimates,
+  forecast_years = forecast_years
+)
+
+row_check_mlogit <- Predicted_HH_MLogit %>%
+  dplyr::mutate(
+    prob_sum = rowSums(
+      dplyr::across(starts_with("Inc"))
+    )
+  ) %>%
+  dplyr::select(
+    forecast_year,
+    prob_sum
+  )
+
+# ==========================================================
+# Income Category Lookup
+# ==========================================================
 
 bounds_lookup <- tibble(
-  IncCat = paste0("Inc", seq_len(length(cut_points) - 1)),
+  IncCat = paste0(
+    "Inc",
+    seq_len(length(cut_points) - 1)
+  ),
   LowerBound = cut_points[-length(cut_points)],
   UpperBound = cut_points[-1]
 )
 
-Predicted_HH_long <- Predicted_HH %>%
+# ==========================================================
+# PPO Long Format
+# ==========================================================
+
+Predicted_HH_PPO_long <- Predicted_HH_PPO %>%
   pivot_longer(
     !forecast_year,
     names_to = "IncCat",
@@ -499,14 +1158,246 @@ Predicted_HH_long <- Predicted_HH %>%
     by = "IncCat"
   )
 
-new_labels <- paste0(
-  "Inc",
-  seq_len(length(ef_cut_points) - 1)
+Predicted_HH_PPO_long$IncCat <- ordered(
+  Predicted_HH_PPO_long$IncCat,
+  levels = paste0(
+    "Inc",
+    seq_len(length(cut_points) - 1)
+  )
 )
 
-  Predicted_HH_long$IncCat <- ordered(
-    Predicted_HH_long$IncCat,
-    levels = paste0("Inc", 1:14)
+# ==========================================================
+# PPO Adjusted Long Format
+# ==========================================================
+
+Predicted_HH_PPO_Adjust_long <- Predicted_HH_PPO_Adjust %>%
+  pivot_longer(
+    !forecast_year,
+    names_to = "IncCat",
+    values_to = "value"
+  ) %>%
+  left_join(
+    bounds_lookup,
+    by = "IncCat"
+  )
+
+Predicted_HH_PPO_Adjust_long$IncCat <- ordered(
+  Predicted_HH_PPO_Adjust_long$IncCat,
+  levels = paste0(
+    "Inc",
+    seq_len(length(cut_points) - 1)
+  )
+)
+
+# ==========================================================
+# MLogit Long Format
+# ==========================================================
+
+Predicted_HH_MLogit_long <- Predicted_HH_MLogit %>%
+  pivot_longer(
+    !forecast_year,
+    names_to = "IncCat",
+    values_to = "value"
+  ) %>%
+  left_join(
+    bounds_lookup,
+    by = "IncCat"
+  )
+
+Predicted_HH_MLogit_long$IncCat <- ordered(
+  Predicted_HH_MLogit_long$IncCat,
+  levels = paste0(
+    "Inc",
+    seq_len(length(cut_points) - 1)
+  )
+)
+
+
+# ==========================================================
+# PPO Fixed Inc1 Long Format
+# ==========================================================
+
+Predicted_HH_PPO_fixed_long <- Predicted_HH_PPO_fixed %>%
+  pivot_longer(
+    !forecast_year,
+    names_to = "IncCat",
+    values_to = "value"
+  ) %>%
+  left_join(
+    bounds_lookup,
+    by = "IncCat"
+  )
+
+Predicted_HH_PPO_fixed_long$IncCat <- ordered(
+  Predicted_HH_PPO_fixed_long$IncCat,
+  levels = paste0(
+    "Inc",
+    seq_len(length(cut_points) - 1)
+  )
+)
+
+# ==========================================================
+# Combined Dataset (useful for plotting all 3 together)
+# ==========================================================
+
+Predicted_HH_PPO_long <- Predicted_HH_PPO_long %>%
+  dplyr::mutate(Model = "PPO")
+
+Predicted_HH_PPO_Adjust_long <- Predicted_HH_PPO_Adjust_long %>%
+  dplyr::mutate(Model = "PPO Adjust")
+
+Predicted_HH_MLogit_long <- Predicted_HH_MLogit_long %>%
+  dplyr::mutate(Model = "Multinomial Logit")
+
+Predicted_HH_All_long <- bind_rows(
+  Predicted_HH_PPO_long,
+  Predicted_HH_PPO_Adjust_long,
+  Predicted_HH_MLogit_long
+)
+
+
+
+# ============================================
+# Fix Inc1 at 2025 level
+# Reallocate proportionally across
+# income categories below base-year mean income
+# ============================================
+
+# Mean income from model/base year
+base_mean_income <- ACS_means %>%
+  dplyr::filter(YEAR == model_year) %>%
+  dplyr::pull(ADJ_HHINCOME)
+
+# Income category names
+inc_cols <- grep(
+  "^Inc",
+  names(Predicted_HH_PPO),
+  value = TRUE
+)
+
+# Midpoint of each income category
+category_midpoints <- tibble(
+  IncCat = paste0(
+    "Inc",
+    seq_len(length(cut_points) - 1)
+  ),
+  midpoint = (
+    cut_points[-length(cut_points)] +
+    cut_points[-1]
+  ) / 2
+)
+
+# Categories below mean income
+below_mean_cats <- category_midpoints %>%
+  dplyr::filter(
+    midpoint < base_mean_income
+  ) %>%
+  dplyr::pull(IncCat)
+
+# Inc1 handled separately
+below_mean_cats <- setdiff(
+  below_mean_cats,
+  "Inc1"
+)
+
+# 2025 Inc1 share to hold constant
+base_inc1 <- Predicted_HH_PPO %>%
+  dplyr::filter(
+    forecast_year == 2025
+  ) %>%
+  dplyr::pull(Inc1)
+
+# Create adjusted dataset
+Predicted_HH_PPO_fixed <- Predicted_HH_PPO
+
+for (i in seq_len(nrow(Predicted_HH_PPO_fixed))) {
+
+  current_inc1 <- Predicted_HH_PPO_fixed$Inc1[i]
+
+  adjustment <- current_inc1 - base_inc1
+
+  total_below <- sum(
+    unlist(
+      Predicted_HH_PPO_fixed[
+        i,
+        below_mean_cats
+      ]
+    ),
+    na.rm = TRUE
+  )
+
+  # Fix Inc1
+  Predicted_HH_PPO_fixed$Inc1[i] <- base_inc1
+
+  # Redistribute proportionally across
+  # categories below mean income
+
+  if (
+    total_below > 0 &&
+    adjustment != 0
+  ) {
+
+    for (cat in below_mean_cats) {
+
+      Predicted_HH_PPO_fixed[i, cat] <-
+        Predicted_HH_PPO_fixed[i, cat] +
+        adjustment *
+        (
+          Predicted_HH_PPO_fixed[i, cat] /
+          total_below
+        )
+
+    }
+
+  }
+
+}
+
+# ============================================
+# Check rows still sum to approximately 1
+# ============================================
+
+row_check_fixed <- Predicted_HH_PPO_fixed %>%
+  dplyr::mutate(
+    prob_sum = rowSums(
+      dplyr::across(
+        starts_with("Inc")
+      )
+    )
+  ) %>%
+  dplyr::select(
+    forecast_year,
+    prob_sum
+  )
+
+row_check_fixed
+
+# ============================================
+# Long format version
+# ============================================
+
+Predicted_HH_PPO_fixed_long <- Predicted_HH_PPO_fixed %>%
+  tidyr::pivot_longer(
+    !forecast_year,
+    names_to = "IncCat",
+    values_to = "value"
+  ) %>%
+  dplyr::left_join(
+    bounds_lookup,
+    by = "IncCat"
+  )
+
+Predicted_HH_PPO_fixed_long$IncCat <- ordered(
+  Predicted_HH_PPO_fixed_long$IncCat,
+  levels = paste0(
+    "Inc",
+    seq_len(length(cut_points) - 1)
+  )
+)
+
+Predicted_HH_PPO_fixed_long <- Predicted_HH_PPO_fixed_long %>%
+  dplyr::mutate(
+    Model = "PPO Fixed Inc1"
   )
 
 
@@ -518,43 +1409,68 @@ The following bar graph is designed to provide a visual check as to how the dist
 
 ```{r bar_graphs, out.width="200%", echo=FALSE}
 
- 
-income_labels <- Predicted_HH_long %>%
-  distinct(IncCat, LowerBound, UpperBound) %>%
-  arrange(LowerBound)
+ plot_income_dist <- function(data, title) {
 
-labels <- setNames(
-  paste0(
-    scales::comma(income_labels$LowerBound/1000),
-    "\n-\n",
-    scales::comma(income_labels$UpperBound/1000)
-  ),
-  income_labels$IncCat
+  income_labels <- data %>%
+    distinct(IncCat, LowerBound, UpperBound) %>%
+    arrange(LowerBound)
+
+  labels <- setNames(
+    paste0(
+      scales::comma(income_labels$LowerBound / 1000),
+      "\n-\n",
+      scales::comma(income_labels$UpperBound / 1000)
+    ),
+    income_labels$IncCat
+  )
+
+  ggplot(
+    data,
+    aes(
+      x = IncCat,
+      y = value,
+      fill = factor(forecast_year)
+    )
+  ) +
+    geom_col(
+      position = "dodge",
+      width = 1
+    ) +
+    khroma::scale_fill_bright(
+      name = "Forecast Year"
+    ) +
+    scale_x_discrete(labels = labels) +
+    labs(
+      y = "Percent",
+      x = "Income Category ($1,000)",
+      title = title
+    ) +
+    theme_minimal()
+
+}
+
+plot_income_dist(
+  Predicted_HH_PPO_long,
+  "PPO Predicted Household Distribution"
+)
+
+plot_income_dist(
+  Predicted_HH_MLogit_long,
+  "Multinomial Logit Predicted Household Distribution"
+)
+
+plot_income_dist(
+  Predicted_HH_PPO_Adjust_long,
+  "Adjusted PPO Predicted Household Distribution"
+)
+
+plot_income_dist(
+  Predicted_HH_PPO_fixed_long,
+  "Adjusted PPO Predicted Household Distribution"
 )
 
 
-ggplot(
-  Predicted_HH_long,
-  aes(
-    x = IncCat,
-    y = value,
-    fill = factor(forecast_year)
-  )
-) +
-  geom_col(position = "dodge",
-           width = 1) +
-  khroma::scale_fill_bright(
-    name = "Forecast Year"
-  ) +
-  scale_x_discrete(labels = labels)+
-  labs(
-    y = "Percent",
-    x= "Income Catagory ($1,000)",
-    title = "Percentages of Predicted Households by Income Catagory"
-  ) +
-  theme_minimal()
 
- 
 
 ```
 
@@ -823,67 +1739,71 @@ fit$message
 }
 
 
-## ============================================================
-## Fit all distributions for all forecast years
-## ============================================================
+# ============================================================
+# Fit all distributions for all forecast years
+# ============================================================
 
-all_fits <- bind_rows(
+fit_all_distributions <- function(
+  predicted_data,
+  cut_points,
+  distributions = c(
+    "gamma",
+    "lnorm",
+    "weibull",
+    "dagum",
+    "singh_maddala"
+  )
+) {
 
-  lapply(
-    seq_len(nrow(Predicted_HH)),
-    function(i) {
+  bind_rows(
 
-      forecast_year <- Predicted_HH$forecast_year[i]
+    lapply(
+      seq_len(nrow(predicted_data)),
+      function(i) {
 
-      probs <- Predicted_HH[i, ] %>%
-        dplyr::select(
-          matches("^Inc[0-9]+$")
+        forecast_year <- predicted_data$forecast_year[i]
+
+        probs <- predicted_data[i, ] %>%
+          dplyr::select(
+            matches("^Inc[0-9]+$")
+          ) %>%
+          unlist(use.names = FALSE) %>%
+          as.numeric()
+
+        bind_rows(
+
+          lapply(
+            distributions,
+            function(dist_name) {
+
+              fit_binned_dist(
+                probs = probs,
+                cut_points = cut_points,
+                dist = dist_name
+              )
+
+            }
+          )
+
         ) %>%
-        unlist(use.names = FALSE) %>%
-        as.numeric()
+          dplyr::mutate(
+            forecast_year = forecast_year,
+            .before = 1
+          )
 
-      bind_rows(
+      }
 
-        fit_binned_dist(
-          probs,
-          cut_points,
-          "gamma"
-        ),
-
-        fit_binned_dist(
-          probs,
-          cut_points,
-          "lnorm"
-        ),
-
-        fit_binned_dist(
-          probs,
-          cut_points,
-          "weibull"
-        ),
-
-        fit_binned_dist(
-          probs,
-          cut_points,
-          "dagum"
-        ),
-
-        fit_binned_dist(
-          probs,
-          cut_points,
-          "singh_maddala"
-        )
-
-      ) %>%
-        mutate(
-          forecast_year = forecast_year,
-          .before = 1
-        )
-
-    }
+    )
 
   )
 
+}
+
+
+
+ppo_fixed_fits <- fit_all_distributions(
+  predicted_data = Predicted_HH_PPO_fixed,
+  cut_points = cut_points
 )
 
 
@@ -1073,69 +1993,223 @@ The SSE is the overall SSE which was used to find the optimal parameters, the lo
 ```{r reshape_data, echo=FALSE}
 ## Reshape the data for EF
 
-prefered_dis <- "lnorm"
+create_forecast_income_table <- function(
+  predicted_long,
+  fits,
+  ef_cut_points,
+  preferred_dis = "lnorm",
+  base_year_median_inc
+) {
 
-# bounds_lookup <- tibble(
-#   IncCat = paste0("Inc", seq_len(length(cut_points) - 1)),
-#   LowerBound = cut_points[-length(cut_points)],
-#   UpperBound = cut_points[-1]
-# )
-# 
-# Predicted_HH_long <- Predicted_HH %>%
-#   pivot_longer(
-#     !forecast_year,
-#     names_to = "IncCat",
-#     values_to = "value"
-#   ) %>%
-#   left_join(
-#     bounds_lookup,
-#     by = "IncCat"
-#   )
-# 
-# new_labels <- paste0(
-#   "Inc",
-#   seq_len(length(ef_cut_points) - 1)
-# )
-# 
+  # ==========================================================
+  # EF Income Category Labels and Bounds
+  # ==========================================================
 
-EF_bounds <- tibble(
-  EFIncCat = factor(
-    new_labels,
-    levels = new_labels,
-    ordered = TRUE
-  ),
-  LowerBound = ef_cut_points[-length(ef_cut_points)],
-  UpperBound = ef_cut_points[-1]
+  ef_labels <- paste0(
+    "Inc",
+    seq_len(length(ef_cut_points) - 1)
+  )
+
+  EF_bounds <- tibble(
+    EFIncCat = factor(
+      ef_labels,
+      levels = ef_labels,
+      ordered = TRUE
+    ),
+    LowerBound = ef_cut_points[-length(ef_cut_points)],
+    UpperBound = ef_cut_points[-1]
+  )
+
+  # ==========================================================
+  # Aggregate Predicted Shares into EF Categories
+  # ==========================================================
+
+  EF_HHIncome <- predicted_long %>%
+    mutate(
+      EFIncCat = cut(
+        LowerBound,
+        breaks = ef_cut_points,
+        labels = ef_labels,
+        right = FALSE,
+        ordered_result = TRUE
+      )
+    ) %>%
+    group_by(
+      forecast_year,
+      EFIncCat
+    ) %>%
+    summarise(
+      value = sum(value),
+      .groups = "drop"
+    ) %>%
+    left_join(
+      EF_bounds,
+      by = "EFIncCat"
+    ) %>%
+    mutate(
+      value = round(
+        value,
+        digits = 5
+      ),
+
+      metric = case_when(
+
+        UpperBound == 15000 ~
+          paste0(
+            "Income Category - Less than $",
+            format(
+              UpperBound,
+              scientific = FALSE,
+              big.mark = ",",
+              trim = TRUE
+            )
+          ),
+
+        LowerBound >= 15000 &
+          UpperBound <= 200000 ~
+          paste0(
+            "Income Category - $",
+            format(
+              LowerBound,
+              scientific = FALSE,
+              big.mark = ",",
+              trim = TRUE
+            ),
+            " to $",
+            format(
+              UpperBound,
+              scientific = FALSE,
+              big.mark = ",",
+              trim = TRUE
+            )
+          ),
+
+        LowerBound >= 200000 ~
+          paste0(
+            "Income Category - $",
+            format(
+              LowerBound,
+              scientific = FALSE,
+              big.mark = ",",
+              trim = TRUE
+            ),
+            " or more"
+          )
+
+      )
+
+    ) %>%
+    dplyr::rename(
+      YEAR = forecast_year
+    ) %>%
+    dplyr::select(
+      YEAR,
+      metric,
+      value
+    )
+
+  # ==========================================================
+  # Median Income from Preferred Distribution
+  # ==========================================================
+
+  forecast_median_income <- fits %>%
+    dplyr::rename(
+      YEAR = forecast_year,
+      median_income = median
+    ) %>%
+    dplyr::filter(
+      distribution == preferred_dis
+    ) %>%
+    dplyr::select(
+      YEAR,
+      median_income
+    )
+
+  base_year_median <- forecast_median_income %>%
+    arrange(YEAR) %>%
+    slice(1) %>%
+    pull(median_income)
+
+  adjustment_factor <-
+    (base_year_median_inc - base_year_median) /
+    base_year_median_inc
+
+  forecast_median_income_adjust <- forecast_median_income %>%
+    mutate(
+      median_income = round(
+        median_income * (1 + adjustment_factor),
+        digits = 0
+      )
+    )
+
+  # ==========================================================
+  # Combine Shares and Median Income
+  # ==========================================================
+
+  forecast_HH_and_median_inc <- right_join(
+    EF_HHIncome,
+    forecast_median_income_adjust,
+    by = join_by(YEAR)
+  )
+
+  forecast_HH_and_median_inc <- forecast_HH_and_median_inc %>%
+    pivot_wider(
+      names_from = metric,
+      values_from = value
+    )
+
+  forecast_HH_and_median_inc
+
+}
+
+# ==========================================================
+# PPO Results
+# ==========================================================
+
+forecast_PPO <- create_forecast_income_table(
+  predicted_long = Predicted_HH_PPO_long,
+  fits = ppo_fits,
+  ef_cut_points = ef_cut_points,
+  preferred_dis = "lnorm",
+  base_year_median_inc = base_year_median_inc
 )
 
-EF_HHIncome <- Predicted_HH_long %>%
-  mutate(
-    EFIncCat = cut(
-      LowerBound,
-      breaks = ef_cut_points,
-      labels = new_labels,
-      right = FALSE,
-      ordered_result = TRUE
-    )
-  ) %>%
-  group_by(
-    forecast_year,
-    EFIncCat
-  ) %>%
-  summarise(
-    value = sum(value),
-    .groups = "drop"
-  ) %>%
-  left_join(
-    EF_bounds,
-    by = "EFIncCat"
-  ) %>%
-  mutate(value = round(value, digits = 2),
-    metric = case_when(UpperBound==15000 ~ paste0("Income Category - Less than $",format(UpperBound, scientific = FALSE, big.mark = ",", trim = TRUE)),
-                             LowerBound>=15000 & UpperBound<=200000 ~ paste0("Income Category - $",format(LowerBound, scientific = FALSE, big.mark = ",", trim = TRUE)," to $",format(UpperBound, scientific = FALSE, big.mark = ",", trim = TRUE)),
-                             LowerBound>=200000 ~ paste0("Income Category - $",format(LowerBound, scientific = FALSE, big.mark = ",", trim = TRUE), " or more"))) %>%
-  dplyr::rename(year = forecast_year) %>%
-  dplyr::select(year, metric, value)
+# ==========================================================
+# PPO Adjust Results
+# ==========================================================
+
+forecast_PPO_Adjust <- create_forecast_income_table(
+  predicted_long = Predicted_HH_PPO_Adjust_long,
+  fits = ppo_adjust_fits,
+  ef_cut_points = ef_cut_points,
+  preferred_dis = "lnorm",
+  base_year_median_inc = base_year_median_inc
+)
+
+# ==========================================================
+# PPO Fixed Results
+# ==========================================================
+
+forecast_PPO_Fixed <- create_forecast_income_table(
+  predicted_long = Predicted_HH_PPO_fixed_long,
+  fits = ppo_fixed_fits,
+  ef_cut_points = ef_cut_points,
+  preferred_dis = "lnorm",
+  base_year_median_inc = base_year_median_inc
+)
+
+# ==========================================================
+# Multinomial Logit Results
+# ==========================================================
+
+forecast_MLogit <- create_forecast_income_table(
+  predicted_long = Predicted_HH_MLogit_long,
+  fits = mlogit_fits,
+  ef_cut_points = ef_cut_points,
+  preferred_dis = "lnorm",
+  base_year_median_inc = base_year_median_inc
+)
+
 
 
 # now to create a new DF with each years median income based on the preferred distribution 
@@ -1156,7 +2230,10 @@ adjustment_factor = (base_year_median_inc-base_year_median)/base_year_median_inc
 forecast_median_income_adjust <- forecast_median_income %>%
   mutate(median_income = round(median_income*(1+adjustment_factor), digits = 0))
 
+forecast_HH_and_median_inc <- right_join(EF_HHIncome, forecast_median_income_adjust, by = join_by(YEAR))
 
+forecast_HH_and_median_inc <- forecast_HH_and_median_inc %>%
+  pivot_wider(names_from = metric, values_from = value)
 
 ```
 
@@ -1180,6 +2257,11 @@ While this table displays the adjusted median incomes `r kable(forecast_median_i
     cfg$paths$output_dir,
     cfg$Final$median_hh_income
   ) 
+  
+  file_ef_hh_inc_median_wide <- file.path(
+    cfg$paths$output_dir,
+    cfg$Final$ef_hh_and_median_inc
+  )
 
  # save the CSV file
   write.csv(
@@ -1191,6 +2273,12 @@ While this table displays the adjusted median incomes `r kable(forecast_median_i
   write.csv(
     forecast_median_income_adjust,
     file_median_inc
+  )
+
+ # save the CSV file
+  write.csv(
+    forecast_PPO_Fixed,
+    file_ef_hh_inc_median_wide
   )
 
 
