@@ -126,7 +126,7 @@ process_ipums <- function(
     select(
       HHWT, PERNUM, PERWT, SERIAL,
       HHINCOME, AGE, RACE, RACED,
-      SEX, HHTYPE, RELATE, RELATED,
+      SEX, HHTYPE, RELATE,
       EMPSTAT, LABFORCE
     )
 
