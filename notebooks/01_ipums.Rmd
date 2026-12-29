@@ -113,9 +113,9 @@ process_ipums <- function(
 
       RELATE = case_when(
         RELSHIPP == 20 ~ 1,
-        RELSHIPP == 21 ~ 2-4,
-        TRUE ~ 3
-      ),
+        RELSHIPP %in% 21:24 ~ 2,
+        TRUE ~ NA_real_
+    ),
 
       RACE = NA_real_,
       RACED = NA_real_,
