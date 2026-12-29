@@ -243,18 +243,18 @@ stopifnot("SeniorPresent has NA values" = !anyNA(HHSenior$SeniorPresent))
     colnames(dummies)
   )
 
-  data <- data %>%
-    bind_cols(dummies) %>%
-    mutate(
-      placebo = sample(
-        1:100,
-        size = n(),
-        replace = TRUE
-      ),
-
-      placebo_trend =
-        placebo * (YEAR - 2018)
-    )
+#  data <- data %>%
+#    bind_cols(dummies) %>%
+#    mutate(
+#      placebo = sample(
+#        1:100,
+#        size = n(),
+#        replace = TRUE
+#      ),
+#
+#      placebo_trend =
+#        placebo * (YEAR - 2018)
+#    )
 
   rm(
     data_HH,
