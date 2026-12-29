@@ -138,39 +138,45 @@ process_ipums <- function(
       .groups = "drop"
     )
 
-  # Children present
+   # Children present
   HHChild <- data_HH %>%
-    select(SERIAL, RELATE, AGE) %>%
-    mutate(
-      IsChild = if_else(
-        !(RELATE %in% c(1, 2)) & AGE < 18,
-        1,
-        0
-      )
-    ) %>%
+  select(SERIAL, RELATE, AGE) %>%
+  mutate(
+    IsChild = if_else(
+      !(RELATE %in% c(1, 2)) & AGE < 18,
+      1,
+      0
+    )
+  )
+
+stopifnot("IsChild has NA values" = !anyNA(HHChild$IsChild))
+
+  HHChild <- HHChild %>%
     group_by(SERIAL) %>%
     summarise(
       ChildPresent = max(IsChild),
       .groups = "drop"
-    ) %>%
-    stopifnot("IsChild has NA values" = !anyNA(IsChild))
+    )
+  
+stopifnot("ChildPresent has NA values" = !anyNA(HHChild$ChildPresent))
 
   # Seniors present
   HHSenior <- data_HH %>%
     select(SERIAL, AGE) %>%
     mutate(
-      SeniorPresent = if_else(
-        AGE >= 65,
-        1,
-        0
-      )
-    ) %>%
+      IsSenior = if_else(AGE >= 65, 1, 0)
+    )
+
+stopifnot("IsSenior has NA values" = !anyNA(HHSenior$IsSenior))
+
+  HHSenior <- HHSenior %>%
     group_by(SERIAL) %>%
     summarise(
-      SeniorPresent = max(SeniorPresent),
+      SeniorPresent = max(IsSenior),
       .groups = "drop"
-    )%>%
-    stopifnot("SeniorPresent has NA values" = !anyNA(SeniorPresent))
+    )
+
+stopifnot("SeniorPresent has NA values" = !anyNA(HHSenior$SeniorPresent))
 
   data <- data %>%
     left_join(HHSize, by = "SERIAL") %>%
