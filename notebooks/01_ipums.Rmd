@@ -332,7 +332,7 @@ ACS_1year_means <- lapply(
         SEX = weighted.mean(SEX, HHWT),
         LF = weighted.mean(LF, HHWT),
         HHSize = weighted.mean(HHSize, HHWT),
-        placebo = weighted.mean(placebo),
+  #      placebo = weighted.mean(placebo),
         NHH = sum(HHWT)
       )
 
